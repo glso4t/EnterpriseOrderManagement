@@ -7,6 +7,7 @@ A distributed Enterprise Order Management System built with a multi-layered ASP.
 - `EnterpriseOrderManagement.Api` - ASP.NET Core 10 REST API (EF Core, SQL Server, Identity, JWT)
 - `EnterpriseOrderManagement.Tests` - xUnit unit and integration tests
 - `frontend` - React 19 + TypeScript + Vite
+- `notification-service` - Node.js + TypeScript notification microservice
 
 ## Backend
 
@@ -24,3 +25,28 @@ Copy `frontend/.env.example` to `frontend/.env.local` and set `VITE_API_BASE_URL
     npm run lint
     npm run build
     npm run runtime:info
+
+
+## Notification Service
+
+
+The notification service is an independent Node.js
+and TypeScript application.
+
+From the notification-service directory:
+
+    npm ci
+    npm run build
+    npm test
+
+Copy .env.example to .env and configure the local
+RabbitMQ credentials.
+
+Run the service:
+
+    npm run dev
+
+The current implementation verifies RabbitMQ
+connectivity and the existing notification queue.
+
+See notification-service/README.md for details.

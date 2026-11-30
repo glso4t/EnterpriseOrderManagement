@@ -1,0 +1,26 @@
+{
+  "name": "notification-service",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Event-driven notification microservice for EnterpriseOrderManagement",
+  "type": "module",
+  "main": "dist/index.js",
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "node --env-file-if-exists=.env dist/index.js",
+    "dev": "npm run build && npm start",
+    "test": "npm run build && node --test tests/env.test.js"
+  },
+  "dependencies": {
+    "amqplib": "0.10.9"
+  },
+  "devDependencies": {
+    "@types/amqplib": "0.10.8",
+    "@types/node": "24.19.4",
+    "typescript": "5.9.3"
+  }
+}
