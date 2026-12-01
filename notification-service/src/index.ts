@@ -1,8 +1,10 @@
-import { loadConfig } from "./config/env.js";
+import {
+    loadConfig
+} from "./config/env.js";
 
 import {
-    checkRabbitMqConnection
-} from "./messaging/rabbitmq.js";
+    runConsumer
+} from "./messaging/consumer.js";
 
 async function main(): Promise<void> {
     console.log(
@@ -16,31 +18,11 @@ async function main(): Promise<void> {
     );
 
     console.log(
-        "[RabbitMQ] Checking broker and queue..."
+        "[NotificationService] Starting RabbitMQ consumer..."
     );
 
-    const result = await checkRabbitMqConnection(
+    await runConsumer(
         config.rabbitMq
-    );
-
-    console.log(
-        "[RabbitMQ] Connection successful."
-    );
-
-    console.log(
-        `[RabbitMQ] Queue: ${result.queueName}`
-    );
-
-    console.log(
-        `[RabbitMQ] Ready messages: ${result.messageCount}`
-    );
-
-    console.log(
-        `[RabbitMQ] Active consumers: ${result.consumerCount}`
-    );
-
-    console.log(
-        "[NotificationService] Startup check completed."
     );
 }
 
@@ -59,7 +41,7 @@ main().catch((error: unknown) => {
             );
         } else {
             console.error(
-                "[NotificationService] RabbitMQ startup check failed.",
+                "[NotificationService] Consumer stopped unexpectedly.",
                 `Error type: ${error.name}`
             );
         }

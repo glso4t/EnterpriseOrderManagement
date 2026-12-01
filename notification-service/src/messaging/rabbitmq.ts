@@ -1,6 +1,8 @@
 import amqp from "amqplib";
 
-import type { RabbitMqConfig } from "../config/env.js";
+import type {
+    RabbitMqConfig
+} from "../config/env.js";
 
 export interface RabbitMqConnectionCheckResult {
     queueName: string;
@@ -8,17 +10,9 @@ export interface RabbitMqConnectionCheckResult {
     consumerCount: number;
 }
 
-/*
- * Verifies that the RabbitMQ broker is reachable
- * and that the configured notification queue exists.
- *
- * This is a startup smoke test.
- * It does not consume or publish messages.
- */
-export async function checkRabbitMqConnection(
+export async function connectRabbitMq(
     config: RabbitMqConfig
-): Promise<RabbitMqConnectionCheckResult> {
-
+) {
     const connection = await amqp.connect(
         {
             protocol: "amqp",
@@ -35,14 +29,29 @@ export async function checkRabbitMqConnection(
     );
 
     connection.on("error", () => {
-        console.error("[RabbitMQ] Connection error.");
+        console.error(
+            "[RabbitMQ] Connection error."
+        );
     });
 
+    return connection;
+}
+
+export async function checkRabbitMqConnection(
+    config: RabbitMqConfig
+): Promise<RabbitMqConnectionCheckResult> {
+
+    const connection =
+        await connectRabbitMq(config);
+
     try {
-        const channel = await connection.createChannel();
+        const channel =
+            await connection.createChannel();
 
         channel.on("error", () => {
-            console.error("[RabbitMQ] Channel error.");
+            console.error(
+                "[RabbitMQ] Channel error."
+            );
         });
 
         try {
