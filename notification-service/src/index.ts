@@ -33,7 +33,9 @@ main().catch((error: unknown) => {
                 "Missing required environment variable:"
             ) ||
             error.message ===
-                "RABBITMQ_PORT must be an integer between 1 and 65535.";
+                "RABBITMQ_PORT must be an integer between 1 and 65535." ||
+            error.message ===
+                "RABBITMQ_PREFETCH must be an integer between 1 and 100.";
 
         if (safeConfigError) {
             console.error(

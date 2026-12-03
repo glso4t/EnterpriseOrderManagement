@@ -40,21 +40,21 @@ function createEvent(type) {
 
 function createTestHandlers(calls) {
     return {
-        [OrderEventTypes.Created]: (payload) => {
+        [OrderEventTypes.Created]: async (payload) => {
             calls.push({
                 type: OrderEventTypes.Created,
                 payload
             });
         },
 
-        [OrderEventTypes.Confirmed]: (payload) => {
+        [OrderEventTypes.Confirmed]: async (payload) => {
             calls.push({
                 type: OrderEventTypes.Confirmed,
                 payload
             });
         },
 
-        [OrderEventTypes.Cancelled]: (payload) => {
+        [OrderEventTypes.Cancelled]: async (payload) => {
             calls.push({
                 type: OrderEventTypes.Cancelled,
                 payload
@@ -63,7 +63,7 @@ function createTestHandlers(calls) {
     };
 }
 
-test("dispatches OrderCreated to the correct handler", () => {
+test("dispatches OrderCreated to the correct handler", async () => {
     const calls = [];
 
     const handlers = createTestHandlers(calls);
@@ -72,7 +72,7 @@ test("dispatches OrderCreated to the correct handler", () => {
         OrderEventTypes.Created
     );
 
-    dispatchOrderEvent(event, handlers);
+    await dispatchOrderEvent(event, handlers);
 
     assert.deepEqual(calls, [
         {
@@ -82,7 +82,7 @@ test("dispatches OrderCreated to the correct handler", () => {
     ]);
 });
 
-test("dispatches OrderConfirmed to the correct handler", () => {
+test("dispatches OrderConfirmed to the correct handler", async () => {
     const calls = [];
 
     const handlers = createTestHandlers(calls);
@@ -91,7 +91,7 @@ test("dispatches OrderConfirmed to the correct handler", () => {
         OrderEventTypes.Confirmed
     );
 
-    dispatchOrderEvent(event, handlers);
+    await dispatchOrderEvent(event, handlers);
 
     assert.deepEqual(calls, [
         {
@@ -101,7 +101,7 @@ test("dispatches OrderConfirmed to the correct handler", () => {
     ]);
 });
 
-test("dispatches OrderCancelled to the correct handler", () => {
+test("dispatches OrderCancelled to the correct handler", async () => {
     const calls = [];
 
     const handlers = createTestHandlers(calls);
@@ -110,7 +110,7 @@ test("dispatches OrderCancelled to the correct handler", () => {
         OrderEventTypes.Cancelled
     );
 
-    dispatchOrderEvent(event, handlers);
+    await dispatchOrderEvent(event, handlers);
 
     assert.deepEqual(calls, [
         {
@@ -118,4 +118,69 @@ test("dispatches OrderCancelled to the correct handler", () => {
             payload: event.payload
         }
     ]);
+});
+
+test("dispatcher propagates asynchronous handler failure", async () => {
+    const event = createEvent(
+        OrderEventTypes.Created
+    );
+
+    const handlers = createTestHandlers([]);
+
+    handlers[OrderEventTypes.Created] =
+        async () => {
+            throw new Error(
+                "Simulated asynchronous failure."
+            );
+        };
+
+    await assert.rejects(
+        () => dispatchOrderEvent(event, handlers),
+
+        /Simulated asynchronous failure/
+    );
+});
+
+test("dispatcher waits for handler completion", async () => {
+    const event = createEvent(
+        OrderEventTypes.Created
+    );
+
+    let releaseHandler;
+
+    const handlerGate = new Promise(resolve => {
+        releaseHandler = resolve;
+    });
+
+    const handlers = createTestHandlers([]);
+
+    let completed = false;
+
+    handlers[OrderEventTypes.Created] =
+        async () => {
+            await handlerGate;
+        };
+
+    const dispatchTask =
+        dispatchOrderEvent(
+            event,
+            handlers
+        ).then(() => {
+            completed = true;
+        });
+
+    // Allow already scheduled continuations to run.
+    await new Promise(resolve => {
+        setImmediate(resolve);
+    });
+
+    try {
+        assert.equal(completed, false);
+    } finally {
+        releaseHandler();
+
+        await dispatchTask;
+    }
+
+    assert.equal(completed, true);
 });

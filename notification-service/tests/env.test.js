@@ -110,3 +110,68 @@ test("loadConfig defaults to development environment", () => {
         "development"
     );
 });
+
+test("loadConfig defaults prefetch to one", () => {
+    const env = createValidEnvironment();
+
+    delete env.RABBITMQ_PREFETCH;
+
+    const config = loadConfig(env);
+
+    assert.equal(
+        config.rabbitMq.prefetch,
+        1
+    );
+});
+
+test("loadConfig accepts configured prefetch", () => {
+    const env = createValidEnvironment();
+
+    env.RABBITMQ_PREFETCH = "5";
+
+    const config = loadConfig(env);
+
+    assert.equal(
+        config.rabbitMq.prefetch,
+        5
+    );
+});
+
+test("loadConfig accepts prefetch boundary values", () => {
+    for (const value of ["1", "100"]) {
+        const env = createValidEnvironment();
+
+        env.RABBITMQ_PREFETCH = value;
+
+        const config = loadConfig(env);
+
+        assert.equal(
+            config.rabbitMq.prefetch,
+            Number(value)
+        );
+    }
+});
+
+test("loadConfig rejects invalid prefetch values", () => {
+    const invalidValues = [
+        "",
+        "0",
+        "-1",
+        "101",
+        "abc",
+        "1.5",
+        "0x10",
+        "1e2"
+    ];
+
+    for (const value of invalidValues) {
+        const env = createValidEnvironment();
+
+        env.RABBITMQ_PREFETCH = value;
+
+        assert.throws(
+            () => loadConfig(env),
+            /RABBITMQ_PREFETCH must be an integer/
+        );
+    }
+});

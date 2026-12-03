@@ -15,7 +15,7 @@ import {
 } from "../handlers/orderHandlers.js";
 
 export type OrderEventHandler =
-    (event: OrderIntegrationEvent) => void;
+    (event: OrderIntegrationEvent) => Promise<void>;
 
 export type OrderEventHandlers =
     Record<OrderEventType, OrderEventHandler>;
@@ -28,11 +28,12 @@ const defaultHandlers: OrderEventHandlers = {
     [OrderEventTypes.Cancelled]: handleOrderCancelled
 };
 
-export function dispatchOrderEvent(
+export async function dispatchOrderEvent(
     event: ReceivedOrderEvent,
     handlers: OrderEventHandlers = defaultHandlers
-): void {
+): Promise<void> {
+
     const handler = handlers[event.type];
 
-    handler(event.payload);
+    await handler(event.payload);
 }

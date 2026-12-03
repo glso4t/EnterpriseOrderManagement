@@ -30,20 +30,25 @@ type DeliveryChannel = Pick<
 >;
 
 type EventDispatcher =
-    (event: ReceivedOrderEvent) => void;
+    (event: ReceivedOrderEvent) => Promise<void>;
 
 /**
- * Processes a single delivery.
+ * Processes a single delivery asynchronously.
  *
- * Invalid contracts are rejected without requeue.
- * Valid events are acknowledged only after dispatch.
- * Unexpected failures propagate to the consumer owner.
+ * A valid message is acknowledged only after
+ * the asynchronous handler completes successfully.
  */
-export function processDelivery(
+export async function processDelivery(
     channel: DeliveryChannel,
     message: ConsumeMessage,
-    dispatch: EventDispatcher = dispatchOrderEvent
-): void {
+    dispatch: EventDispatcher = dispatchOrderEvent,
+    canSettle: () => boolean = () => true
+): Promise<void> {
+
+    // The consumer may already be stopping.
+    if (!canSettle()) {
+        return;
+    }
 
     let event: ReceivedOrderEvent;
 
@@ -56,7 +61,9 @@ export function processDelivery(
                 `Reason: ${error.code}`
             );
 
-            channel.reject(message, false);
+            if (canSettle()) {
+                channel.reject(message, false);
+            }
 
             return;
         }
@@ -64,10 +71,30 @@ export function processDelivery(
         throw error;
     }
 
-    // The handler must finish successfully before ACK.
-    dispatch(event);
+    console.log(
+        `[Consumer] Processing EventId: ` +
+        `${event.payload.eventId}, ` +
+        `DeliveryTag: ${message.fields.deliveryTag}, ` +
+        `Redelivered: ${message.fields.redelivered}`
+    );
 
-    channel.ack(message);
+    // Wait for the complete asynchronous handler.
+    await dispatch(event);
+
+    // The connection or channel may have failed
+    // while the handler was executing.
+    if (!canSettle()) {
+        console.warn(
+            `[Consumer] ACK skipped because the ` +
+            `consumer is stopping. EventId: ` +
+            `${event.payload.eventId}`
+        );
+
+        return;
+    }
+
+    // Acknowledge only this delivery.
+    channel.ack(message, false);
 
     console.log(
         `[Consumer] ACK sent for EventId: ` +
@@ -76,10 +103,10 @@ export function processDelivery(
 }
 
 /**
- * Starts a long-running RabbitMQ consumer.
+ * Runs a long-lived RabbitMQ consumer.
  *
- * Automatic reconnection and graceful shutdown
- * will be implemented later.
+ * Unexpected failures stop this consumer session.
+ * Automatic recovery will be added in Lesson 21.
  */
 export async function runConsumer(
     config: RabbitMqConfig
@@ -91,6 +118,9 @@ export async function runConsumer(
     let channel: Channel | undefined;
 
     let stopping = false;
+
+    const activeDeliveries =
+        new Set<Promise<void>>();
 
     let stopConsumer!: (reason: Error) => void;
 
@@ -135,13 +165,17 @@ export async function runConsumer(
             );
         });
 
-        // Verify the existing queue.
         await consumerChannel.checkQueue(
             config.queueName
         );
 
-        // Start with one unacknowledged message.
-        await consumerChannel.prefetch(1);
+        await consumerChannel.prefetch(
+            config.prefetch
+        );
+
+        if (stopping) {
+            throw await stopped;
+        }
 
         const subscription =
             await consumerChannel.consume(
@@ -162,24 +196,28 @@ export async function runConsumer(
                         return;
                     }
 
-                    try {
-                        processDelivery(
-                            consumerChannel,
-                            message
-                        );
-                    } catch {
-                        // Do not ACK or reject an unexpected
-                        // processing failure.
-                        //
-                        // Closing the channel allows RabbitMQ
-                        // to recover unacknowledged deliveries.
-
+                    // amqplib does not await this callback.
+                    // Handle the processing Promise explicitly.
+                    const deliveryTask = processDelivery(
+                        consumerChannel,
+                        message,
+                        dispatchOrderEvent,
+                        () => !stopping
+                    ).catch(() => {
                         stopConsumer(
                             new Error(
                                 "Unexpected message processing failure."
                             )
                         );
-                    }
+                    });
+
+                    activeDeliveries.add(deliveryTask);
+
+                    void deliveryTask.then(() => {
+                        activeDeliveries.delete(
+                            deliveryTask
+                        );
+                    });
                 },
 
                 {
@@ -197,15 +235,20 @@ export async function runConsumer(
                 `[Consumer] Consumer tag: ` +
                 `${subscription.consumerTag}`
             );
+
+            console.log(
+                `[Consumer] Prefetch: ${config.prefetch}`
+            );
         }
 
-        // Wait until the consumer or connection fails.
         const reason = await stopped;
 
         throw reason;
     } finally {
         stopping = true;
 
+        // Close messaging resources so the broker
+        // can recover unsettled deliveries.
         if (channel !== undefined) {
             await channel.close().catch(() => {
                 console.warn(
@@ -219,5 +262,10 @@ export async function runConsumer(
                 "[RabbitMQ] Could not gracefully close connection."
             );
         });
+
+        // Observe remaining asynchronous tasks.
+        await Promise.allSettled(
+            Array.from(activeDeliveries)
+        );
     }
 }

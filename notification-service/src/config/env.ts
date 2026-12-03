@@ -5,6 +5,7 @@ export interface RabbitMqConfig {
     password: string;
     virtualHost: string;
     queueName: string;
+    prefetch: number;
 }
 
 export interface AppConfig {
@@ -51,6 +52,28 @@ function readPort(
     return port;
 }
 
+function readPrefetch(
+    env: NodeJS.ProcessEnv
+): number {
+    const rawValue =
+        env.RABBITMQ_PREFETCH ?? "1";
+
+    const prefetch = Number(rawValue);
+
+    if (
+        !/^\d+$/.test(rawValue) ||
+        !Number.isInteger(prefetch) ||
+        prefetch < 1 ||
+        prefetch > 100
+    ) {
+        throw new Error(
+            "RABBITMQ_PREFETCH must be an integer between 1 and 100."
+        );
+    }
+
+    return prefetch;
+}
+
 export function loadConfig(
     env: NodeJS.ProcessEnv = process.env
 ): AppConfig {
@@ -83,7 +106,9 @@ export function loadConfig(
             queueName: readRequired(
                 env,
                 "RABBITMQ_QUEUE"
-            )
+            ),
+
+            prefetch: readPrefetch(env)
         }
     };
 }
