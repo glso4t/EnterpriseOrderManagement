@@ -3,18 +3,48 @@ import {
 } from "./config/env.js";
 
 import {
+    loadSmtpConfig,
+    SmtpConfigurationError
+} from "./config/smtpConfig.js";
+
+import {
+    createEmailService
+} from "./email/emailService.js";
+
+import {
+    createOrderHandlers
+} from "./handlers/orderHandlers.js";
+
+import {
+    dispatchOrderEvent
+} from "./events/eventDispatcher.js";
+
+import {
     runConsumer
 } from "./messaging/consumer.js";
 
 async function main(): Promise<void> {
+
     console.log(
         "[NotificationService] Starting..."
     );
 
     const config = loadConfig();
 
+    const smtpConfig = loadSmtpConfig();
+
     console.log(
         `[NotificationService] Environment: ${config.nodeEnv}`
+    );
+
+    const emailService =
+        createEmailService(smtpConfig);
+
+    const handlers =
+        createOrderHandlers(emailService);
+
+    console.log(
+        "[NotificationService] Email service configured."
     );
 
     console.log(
@@ -22,12 +52,21 @@ async function main(): Promise<void> {
     );
 
     await runConsumer(
-        config.rabbitMq
+        config.rabbitMq,
+
+        (event) =>
+            dispatchOrderEvent(event, handlers)
     );
 }
 
 main().catch((error: unknown) => {
-    if (error instanceof Error) {
+
+    if (error instanceof SmtpConfigurationError) {
+        console.error(
+            `[NotificationService] ${error.message}`
+        );
+
+    } else if (error instanceof Error) {
         const safeConfigError =
             error.message.startsWith(
                 "Missing required environment variable:"
@@ -47,6 +86,7 @@ main().catch((error: unknown) => {
                 `Error type: ${error.name}`
             );
         }
+
     } else {
         console.error(
             "[NotificationService] An unexpected error occurred."

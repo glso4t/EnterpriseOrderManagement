@@ -17,10 +17,6 @@ import {
 } from "../events/eventParser.js";
 
 import {
-    dispatchOrderEvent
-} from "../events/eventDispatcher.js";
-
-import {
     connectRabbitMq
 } from "./rabbitmq.js";
 
@@ -29,23 +25,16 @@ type DeliveryChannel = Pick<
     "ack" | "reject"
 >;
 
-type EventDispatcher =
+export type EventDispatcher =
     (event: ReceivedOrderEvent) => Promise<void>;
 
-/**
- * Processes a single delivery asynchronously.
- *
- * A valid message is acknowledged only after
- * the asynchronous handler completes successfully.
- */
 export async function processDelivery(
     channel: DeliveryChannel,
     message: ConsumeMessage,
-    dispatch: EventDispatcher = dispatchOrderEvent,
+    dispatch: EventDispatcher,
     canSettle: () => boolean = () => true
 ): Promise<void> {
 
-    // The consumer may already be stopping.
     if (!canSettle()) {
         return;
     }
@@ -78,11 +67,9 @@ export async function processDelivery(
         `Redelivered: ${message.fields.redelivered}`
     );
 
-    // Wait for the complete asynchronous handler.
+    // Wait for the complete notification operation.
     await dispatch(event);
 
-    // The connection or channel may have failed
-    // while the handler was executing.
     if (!canSettle()) {
         console.warn(
             `[Consumer] ACK skipped because the ` +
@@ -93,7 +80,6 @@ export async function processDelivery(
         return;
     }
 
-    // Acknowledge only this delivery.
     channel.ack(message, false);
 
     console.log(
@@ -102,14 +88,9 @@ export async function processDelivery(
     );
 }
 
-/**
- * Runs a long-lived RabbitMQ consumer.
- *
- * Unexpected failures stop this consumer session.
- * Automatic recovery will be added in Lesson 21.
- */
 export async function runConsumer(
-    config: RabbitMqConfig
+    config: RabbitMqConfig,
+    dispatch: EventDispatcher
 ): Promise<void> {
 
     const connection =
@@ -196,12 +177,10 @@ export async function runConsumer(
                         return;
                     }
 
-                    // amqplib does not await this callback.
-                    // Handle the processing Promise explicitly.
                     const deliveryTask = processDelivery(
                         consumerChannel,
                         message,
-                        dispatchOrderEvent,
+                        dispatch,
                         () => !stopping
                     ).catch(() => {
                         stopConsumer(
@@ -247,8 +226,6 @@ export async function runConsumer(
     } finally {
         stopping = true;
 
-        // Close messaging resources so the broker
-        // can recover unsettled deliveries.
         if (channel !== undefined) {
             await channel.close().catch(() => {
                 console.warn(
@@ -263,7 +240,6 @@ export async function runConsumer(
             );
         });
 
-        // Observe remaining asynchronous tasks.
         await Promise.allSettled(
             Array.from(activeDeliveries)
         );

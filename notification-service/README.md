@@ -7,6 +7,7 @@ for EnterpriseOrderManagement.
 
 - Node.js 24
 - npm
+- Docker
 - Running RabbitMQ broker
 - Existing notification-service queue
 - Configured RabbitMQ dead-letter policy
@@ -22,15 +23,45 @@ RabbitMQ credentials.
 
 Never commit the .env file.
 
+## Mailpit
+
+Create a persistent volume:
+
+    docker volume create enterprise-mailpit-data
+
+Create the local SMTP testing container:
+
+    docker run -d --name enterprise-mailpit --restart unless-stopped -p 127.0.0.1:1025:1025 -p 127.0.0.1:8025:8025 -v enterprise-mailpit-data:/data -e MP_DATABASE=/data/mailpit.db axllent/mailpit:v1.34.1
+
+For an existing container:
+
+    docker start enterprise-mailpit
+
+Mailpit Web UI:
+
+    http://localhost:8025
+
+SMTP port: 1025
+
+Do not enable SMTP forwarding or relaying during
+local development.
+
 ## Configuration
 
-RABBITMQ_PREFETCH controls the maximum number of
+RABBITMQ_PREFETCH controls the number of
 unacknowledged deliveries per consumer.
 
 Default: 1
 Accepted range: 1-100
 
-Keep prefetch at 1 during initial development.
+SMTP configuration:
+
+    SMTP_HOST=127.0.0.1
+    SMTP_PORT=1025
+    EMAIL_FROM=orders@example.test
+
+Only local Mailpit SMTP configuration is supported
+at this stage.
 
 ## Build and Type Checking
 
@@ -41,8 +72,8 @@ Keep prefetch at 1 during initial development.
 
     npm run dev
 
-The service connects to RabbitMQ and subscribes to
-the existing notification-service queue.
+The service consumes and validates Order integration
+events from RabbitMQ.
 
 Supported routing keys:
 
@@ -50,55 +81,62 @@ Supported routing keys:
 - orders.order-confirmed.v2
 - orders.order-cancelled.v2
 
-Incoming messages are validated against their event
-contracts and dispatched to asynchronous handlers.
-
-The current handlers write processing logs only.
-No emails are sent yet.
-
-Use an isolated development environment containing
-disposable test events. Successful processing
-acknowledges and removes messages from the queue.
+Validated events are dispatched to asynchronous
+handlers that generate and send HTML and plain-text
+email notifications using Nodemailer.
 
 ## Message Handling
 
-- Valid event and completed handler: ACK
+- Successful SMTP processing: ACK
 - Invalid contract: Reject without requeue
-- Unexpected processing failure: Stop the consumer
+- SMTP or unexpected processing failure: Stop without ACK
 - Connection or channel failure: Stop the consumer
 
-Acknowledgments are sent on the original channel
-only after successful asynchronous processing.
+The service attempts ACK only after the SMTP operation
+has completed successfully and the consumer is not
+known to be stopping.
 
-The redelivered flag is logged for diagnostics.
-It is not used as a deduplication mechanism.
+An SMTP acceptance does not guarantee delivery
+to a real recipient's mailbox.
 
 ## Current Limitations
 
-Persistent deduplication is not implemented.
+Persistent Inbox and duplicate protection are not
+implemented yet.
 
-Unexpected failures require a manual restart.
+Repeated delivery may produce duplicate emails.
+
+A stable email Message-ID is used for correlation,
+not as an exactly-once delivery guarantee.
+
+Unexpected processing failures require a manual restart.
+
+SMTP timeouts limit individual network stages but do
+not impose a global operation deadline.
 
 Automatic recovery, bounded retries and coordinated
 graceful shutdown will be added in later lessons.
 
-In-flight external operations may continue after
-a RabbitMQ connection failure.
+Use only disposable test events and test customer data.
 
 ## Tests
 
     npm test
 
-The unit tests do not require a running RabbitMQ broker.
+The automated unit tests do not require RabbitMQ
+or Mailpit to be running.
 
 ## Architecture
 
-- src/index.ts: Application entry point
-- src/config/env.ts: Configuration validation
-- src/messaging/rabbitmq.ts: Connection management
+- src/index.ts: Application composition root
+- src/config/env.ts: RabbitMQ configuration
+- src/config/smtpConfig.ts: SMTP configuration
+- src/messaging/rabbitmq.ts: RabbitMQ connectivity
 - src/messaging/consumer.ts: Async event consumption
 - src/events/orderEvent.ts: Runtime event schemas
 - src/events/eventParser.ts: Parsing and validation
 - src/events/eventDispatcher.ts: Async handler selection
-- src/handlers/orderHandlers.ts: Order event handlers
+- src/handlers/orderHandlers.ts: Notification handlers
+- src/email/emailTemplates.ts: HTML and text templates
+- src/email/emailService.ts: SMTP email sending
 - tests/: Automated tests

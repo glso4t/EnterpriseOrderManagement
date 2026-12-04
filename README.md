@@ -29,9 +29,14 @@ Copy `frontend/.env.example` to `frontend/.env.local` and set `VITE_API_BASE_URL
 
 ## Notification Service
 
-
 The notification service is an independent Node.js
 and TypeScript application.
+
+It consumes Order integration events from RabbitMQ,
+validates event contracts and generates email
+notifications using Nodemailer.
+
+Mailpit is used as the local SMTP testing server.
 
 From the notification-service directory:
 
@@ -39,14 +44,16 @@ From the notification-service directory:
     npm run build
     npm test
 
-Copy .env.example to .env and configure the local
-RabbitMQ credentials.
-
-Run the service:
+Configure .env using .env.example, start RabbitMQ
+and Mailpit, and run:
 
     npm run dev
 
-The current implementation verifies RabbitMQ
-connectivity and the existing notification queue.
+The Mailpit inbox is available at:
 
-See notification-service/README.md for details.
+    http://localhost:8025
+
+Persistent deduplication, bounded retries and automatic
+consumer recovery are not implemented yet.
+
+See notification-service/README.md for setup details.
