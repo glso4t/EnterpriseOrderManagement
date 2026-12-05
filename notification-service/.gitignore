@@ -3,6 +3,7 @@ node_modules/
 
 # Compiled output
 dist/
+/data/
 
 # Environment variables and secrets
 .env
