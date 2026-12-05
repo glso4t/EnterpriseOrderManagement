@@ -140,3 +140,46 @@ or Mailpit to be running.
 - src/email/emailTemplates.ts: HTML and text templates
 - src/email/emailService.ts: SMTP email sending
 - tests/: Automated tests
+
+
+## Persistent Inbox
+
+The Notification Service uses the built-in Node.js
+SQLite module for persistent event processing state.
+
+Configuration:
+
+    INBOX_DB_PATH=./data/inbox.db
+    INBOX_LEASE_SECONDS=60
+
+The database is initialized automatically.
+
+Inbox states:
+
+- Pending
+- Processing
+- Completed
+- Failed
+- Uncertain
+
+Completed events are acknowledged without repeating
+the email operation.
+
+Atomic claims, unique event identities, lock tokens
+and leases protect processing ownership.
+
+Uncertain SMTP outcomes are not automatically retried.
+
+Busy, Uncertain and unexpected processing failures
+stop the current consumer session without ACK.
+
+The database must be shared by all local instances
+that consume the same notification queue.
+
+Do not deploy separate per-instance Inbox files
+as a distributed deduplication mechanism.
+
+SQLite database files are not committed to Git.
+
+The Inbox does not guarantee exactly-once SMTP
+delivery.
