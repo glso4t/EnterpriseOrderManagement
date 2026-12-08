@@ -152,7 +152,7 @@ test("SMTP failure never ACKs the delivery", async (t) => {
             createDelivery(event),
             e => processor.process(e)
         ),
-        /SMTP failed/
+        /Inbox processing deferred: Uncertain/
     );
 
     assert.deepEqual(calls, ["smtp"]);

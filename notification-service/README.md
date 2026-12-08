@@ -183,3 +183,57 @@ SQLite database files are not committed to Git.
 
 The Inbox does not guarantee exactly-once SMTP
 delivery.
+
+
+## Consumer Retry Policy
+
+Transient SMTP failures and busy Inbox claims use
+delayed RabbitMQ retry queues.
+
+Retry delays:
+
+- 5 seconds
+- 10 seconds
+- 20 seconds
+- 40 seconds
+- 80 seconds
+
+The Inbox permits up to six processing claims
+per event before terminal handling.
+
+Retry messages return through a private notification
+exchange, not the shared enterprise.events exchange.
+
+Retry queues are quorum queues configured for
+at-least-once dead-lettering.
+
+Apply the RabbitMQ policies before starting the
+Notification Service:
+
+    pwsh -NoProfile -File ./infrastructure/rabbitmq/configure-dlx.ps1
+    pwsh -NoProfile -File ./infrastructure/rabbitmq/configure-retries.ps1
+
+Run these commands from the repository root.
+
+Failure transfers use mandatory publishing
+and publisher confirmations.
+
+The original delivery is acknowledged only after
+the retry or dead-letter transfer is confirmed.
+
+Permanent failures, uncertain SMTP outcomes,
+identity conflicts, invalid contracts and exhausted
+retry chains are routed to notification-service.dlq.
+
+Unexpected database or message transfer failures
+stop the consumer without acknowledging unfinished
+deliveries.
+
+Do not automatically replay Uncertain events.
+
+Manual DLQ reconciliation, automatic connection
+recovery and coordinated graceful shutdown remain
+future improvements.
+
+The system does not guarantee exactly-once
+SMTP delivery.

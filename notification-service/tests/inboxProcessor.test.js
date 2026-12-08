@@ -19,6 +19,19 @@ import {
     InboxOwnershipError
 } from "../dist/inbox/inboxMessage.js";
 
+import {
+    SmtpFailureError
+} from "../dist/email/smtpFailure.js";
+
+import {
+    InboxRetryableError,
+    InboxTerminalError
+} from "../dist/inbox/inboxMessage.js";
+
+import {
+    MAX_INBOX_ATTEMPTS
+} from "../dist/inbox/inboxRepository.js";
+
 // Test 1
 test("processes a new event and records completion", async (t) => {
 
@@ -126,7 +139,10 @@ test("dispatch failure becomes Uncertain", async (t) => {
 
     await assert.rejects(
         () => processor.process(event),
-        /SMTP failure/
+
+        error =>
+            error instanceof InboxDeferredError &&
+            error.reason === "Uncertain"
     );
 
     assert.equal(
@@ -248,5 +264,200 @@ test("identity hash ignores original JSON property order", () => {
     assert.equal(
         createInboxIdentity(event).payloadHash,
         createInboxIdentity(reordered).payloadHash
+    );
+});
+
+test("known transient SMTP failure can be retried", async (t) => {
+
+    const { repository } =
+        createTestRepository(t);
+
+    const event = createEvent();
+
+    let calls = 0;
+
+    const processor = new InboxProcessor(
+        repository,
+
+        async () => {
+
+            calls++;
+
+            if (calls === 1) {
+                throw new SmtpFailureError(
+                    "Transient"
+                );
+            }
+        }
+    );
+
+    await assert.rejects(
+        () => processor.process(event),
+        InboxRetryableError
+    );
+
+    let row = repository.get(
+        event.payload.eventId
+    );
+
+    assert.equal(row.Status, "Failed");
+
+    assert.equal(
+        row.SendStartedOnUtc,
+        null
+    );
+
+    await processor.process(event);
+
+    row = repository.get(
+        event.payload.eventId
+    );
+
+    assert.equal(row.Status, "Completed");
+
+    assert.equal(row.AttemptCount, 2);
+
+    assert.equal(calls, 2);
+});
+
+test("permanent SMTP failure prevents later automatic processing", async (t) => {
+
+    const { repository } =
+        createTestRepository(t);
+
+    const event = createEvent();
+
+    let calls = 0;
+
+    const processor = new InboxProcessor(
+        repository,
+
+        async () => {
+
+            calls++;
+
+            throw new SmtpFailureError(
+                "Permanent"
+            );
+        }
+    );
+
+    await assert.rejects(
+        () => processor.process(event),
+        InboxTerminalError
+    );
+
+    await assert.rejects(
+        () => processor.process(event),
+        InboxTerminalError
+    );
+
+    assert.equal(calls, 1);
+
+    assert.equal(
+        repository.get(
+            event.payload.eventId
+        ).LastErrorCode,
+        "SMTP_PERMANENT_FAILURE"
+    );
+});
+
+test("persistent attempt limit survives independent deliveries", async (t) => {
+
+    const { repository } =
+        createTestRepository(t);
+
+    const event = createEvent();
+
+    let calls = 0;
+
+    const processor = new InboxProcessor(
+        repository,
+
+        async () => {
+
+            calls++;
+
+            throw new SmtpFailureError(
+                "Transient"
+            );
+        }
+    );
+
+    for (
+        let attempt = 1;
+        attempt <= MAX_INBOX_ATTEMPTS;
+        attempt++
+    ) {
+
+        await assert.rejects(
+            () => processor.process(event),
+
+            attempt === MAX_INBOX_ATTEMPTS
+                ? InboxTerminalError
+                : InboxRetryableError
+        );
+    }
+
+    await assert.rejects(
+        () => processor.process(event),
+        InboxTerminalError
+    );
+
+    const row = repository.get(
+        event.payload.eventId
+    );
+
+    assert.equal(
+        calls,
+        MAX_INBOX_ATTEMPTS
+    );
+
+    assert.equal(
+        row.LastErrorCode,
+        "RETRY_EXHAUSTED"
+    );
+});
+
+test("uncertain SMTP outcome cannot be retried automatically", async (t) => {
+
+    const { repository } =
+        createTestRepository(t);
+
+    const event = createEvent();
+
+    let calls = 0;
+
+    const processor = new InboxProcessor(
+        repository,
+
+        async () => {
+
+            calls++;
+
+            throw new SmtpFailureError(
+                "Uncertain"
+            );
+        }
+    );
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+
+        await assert.rejects(
+            () => processor.process(event),
+
+            error =>
+                error instanceof InboxDeferredError &&
+                error.reason === "Uncertain"
+        );
+    }
+
+    assert.equal(calls, 1);
+
+    assert.equal(
+        repository.get(
+            event.payload.eventId
+        ).Status,
+        "Uncertain"
     );
 });
