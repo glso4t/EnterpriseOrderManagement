@@ -20,6 +20,20 @@ import {
     connectRabbitMq
 } from "./rabbitmq.js";
 
+import {
+    decideFailure,
+    RETRY_COUNT_HEADER
+} from "./retryPolicy.js";
+
+import {
+    declareRetryTopology
+} from "./retryTopology.js";
+
+import {
+    buildTransfer,
+    publishConfirmed
+} from "./retryPublisher.js";
+
 type DeliveryChannel = Pick<
     Channel,
     "ack" | "reject"
@@ -28,29 +42,70 @@ type DeliveryChannel = Pick<
 export type EventDispatcher =
     (event: ReceivedOrderEvent) => Promise<void>;
 
+export type DeliveryFailureHandler = (
+    message: ConsumeMessage,
+    error: unknown
+) => Promise<void>;
+
 export async function processDelivery(
     channel: DeliveryChannel,
     message: ConsumeMessage,
     dispatch: EventDispatcher,
-    canSettle: () => boolean = () => true
+    canSettle: () => boolean = () => true,
+    handleFailure?: DeliveryFailureHandler
 ): Promise<void> {
 
     if (!canSettle()) {
         return;
     }
 
+    async function transferFailure(
+        error: unknown
+    ): Promise<void> {
+
+        if (!handleFailure) {
+            throw error;
+        }
+
+        if (!canSettle()) {
+            return;
+        }
+
+        await handleFailure(message, error);
+
+        if (!canSettle()) {
+            return;
+        }
+
+        channel.ack(message, false);
+
+        console.log(
+            "[Consumer] Failed delivery transferred and ACK sent."
+        );
+    }
+
     let event: ReceivedOrderEvent;
 
     try {
         event = parseOrderEvent(message);
+
     } catch (error: unknown) {
+
         if (error instanceof EventValidationError) {
+
             console.warn(
-                `[Consumer] Rejected message. ` +
+                `[Consumer] Invalid event. ` +
                 `Reason: ${error.code}`
             );
 
-            if (canSettle()) {
+            if (handleFailure) {
+
+                await transferFailure(error);
+
+            } else if (canSettle()) {
+
+                // Compatibility with existing tests
+                // and the previous processing API.
                 channel.reject(message, false);
             }
 
@@ -67,14 +122,20 @@ export async function processDelivery(
         `Redelivered: ${message.fields.redelivered}`
     );
 
-    // Wait for the complete notification operation.
-    await dispatch(event);
+    try {
+        await dispatch(event);
+
+    } catch (error: unknown) {
+
+        await transferFailure(error);
+
+        return;
+    }
 
     if (!canSettle()) {
+
         console.warn(
-            `[Consumer] ACK skipped because the ` +
-            `consumer is stopping. EventId: ` +
-            `${event.payload.eventId}`
+            "[Consumer] ACK skipped because consumer is stopping."
         );
 
         return;
@@ -150,6 +211,11 @@ export async function runConsumer(
             config.queueName
         );
 
+        await declareRetryTopology(
+            consumerChannel,
+            config.queueName
+        );
+
         await consumerChannel.prefetch(
             config.prefetch
         );
@@ -157,6 +223,75 @@ export async function runConsumer(
         if (stopping) {
             throw await stopped;
         }
+
+        const handleFailure: DeliveryFailureHandler =
+            async (message, error) => {
+
+            const decision = decideFailure(
+                error,
+
+                message.properties.headers?.[
+                    RETRY_COUNT_HEADER
+                ]
+            );
+
+            if (decision.action === "Stop") {
+                throw error;
+            }
+
+            if (stopping) {
+                throw new Error(
+                    "Cannot transfer delivery while stopping."
+                );
+            }
+
+            const transferChannel =
+                await connection.createConfirmChannel();
+
+            // Keep an error listener for the complete
+            // lifecycle of this temporary channel.
+            transferChannel.on("error", () => {
+                stopConsumer(new Error(
+                    "Failure transfer channel error."
+                ));
+            });
+
+            try {
+
+                if (stopping) {
+                    throw new Error(
+                        "Consumer stopped before transfer."
+                    );
+                }
+
+                const transfer = buildTransfer(
+                    message,
+                    decision
+                );
+
+                await publishConfirmed(
+                    transferChannel,
+                    transfer
+                );
+
+                console.log(
+                    `[Retry] Transfer confirmed. ` +
+                    `Action: ${decision.action}, ` +
+                    `Reason: ${decision.reason}`
+                );
+
+            } finally {
+
+                await transferChannel.close().catch(
+                    () => {
+
+                        stopConsumer(new Error(
+                            "Could not close transfer channel."
+                        ));
+                    }
+                );
+            }
+        };
 
         const subscription =
             await consumerChannel.consume(
@@ -181,11 +316,12 @@ export async function runConsumer(
                         consumerChannel,
                         message,
                         dispatch,
-                        () => !stopping
+                        () => !stopping,
+                        handleFailure
                     ).catch(() => {
                         stopConsumer(
                             new Error(
-                                "Unexpected message processing failure."
+                                "Unexpected message processing or transfer failure."
                             )
                         );
                     });
