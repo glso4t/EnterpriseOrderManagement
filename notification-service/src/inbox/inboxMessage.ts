@@ -29,6 +29,9 @@ export type InboxClaimResult =
     }
     | {
         kind: "Uncertain";
+    }
+    | {
+        kind: "Terminal";
     };
 
 export interface InboxMessage {
@@ -77,5 +80,21 @@ export class InboxDeferredError extends Error {
         super(`Inbox processing deferred: ${reason}`);
 
         this.name = "InboxDeferredError";
+    }
+}
+
+export class InboxTerminalError extends Error {
+    constructor() {
+        super("Inbox event requires dead-letter handling.");
+
+        this.name = "InboxTerminalError";
+    }
+}
+
+export class InboxRetryableError extends Error {
+    constructor() {
+        super("Inbox event requires a delayed retry.");
+
+        this.name = "InboxRetryableError";
     }
 }

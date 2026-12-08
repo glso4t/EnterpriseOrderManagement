@@ -18,6 +18,8 @@ import {
     InboxOwnershipError
 } from "./inboxMessage.js";
 
+export const MAX_INBOX_ATTEMPTS = 6;
+
 export class InboxRepository {
 
     constructor(
@@ -130,8 +132,18 @@ export class InboxRepository {
                 return { kind: "Uncertain" };
             }
 
-            if (existing.Status === "Processing") {
+            if (existing.Status === "Failed") {
+                if (
+                    existing.LastErrorCode ===
+                        "SMTP_PERMANENT_FAILURE" ||
+                    existing.LastErrorCode ===
+                        "RETRY_EXHAUSTED"
+                ) {
+                    return { kind: "Terminal" };
+                }
+            }
 
+            if (existing.Status === "Processing") {
                 const lockedUntil =
                     existing.LockedUntilUtc!;
 
@@ -159,6 +171,22 @@ export class InboxRepository {
 
                 // An expired claim without SendStarted
                 // can be safely reclaimed.
+            }
+
+            if (
+                existing.AttemptCount >= MAX_INBOX_ATTEMPTS
+            ) {
+                this.database.prepare(`
+                    UPDATE InboxMessages
+                    SET
+                        Status = 'Failed',
+                        LockToken = NULL,
+                        LockedUntilUtc = NULL,
+                        SendStartedOnUtc = NULL,
+                        LastErrorCode = 'RETRY_EXHAUSTED'
+                    WHERE EventId = ?
+                `).run(eventId);
+                return { kind: "Terminal" };
             }
 
             const lockToken = randomUUID();
@@ -305,6 +333,68 @@ export class InboxRepository {
             );
 
             this.requireUpdatedRow(result.changes);
+        });
+    }
+
+    markKnownSmtpFailure(
+        claim: InboxClaim,
+        kind: "Transient" | "Permanent"
+    ): "Retryable" | "Terminal" {
+
+        return this.transaction(() => {
+
+            const now = this.nowUtc();
+            const row = this.get(claim.eventId);
+
+            if (
+                row === undefined ||
+                row.Status !== "Processing" ||
+                row.LockToken !== claim.lockToken ||
+                row.LockedUntilUtc === null ||
+                row.LockedUntilUtc <= now ||
+                row.SendStartedOnUtc === null
+            ) {
+                throw new InboxOwnershipError();
+            }
+
+            const exhausted =
+                row.AttemptCount >= MAX_INBOX_ATTEMPTS;
+
+            const terminal =
+                kind === "Permanent" || exhausted;
+
+            const errorCode =
+                kind === "Permanent"
+                    ? "SMTP_PERMANENT_FAILURE"
+                    : exhausted
+                        ? "RETRY_EXHAUSTED"
+                        : "SMTP_TRANSIENT_FAILURE";
+
+            const result = this.database.prepare(`
+                UPDATE InboxMessages
+                SET
+                    Status = 'Failed',
+                    LockToken = NULL,
+                    LockedUntilUtc = NULL,
+                    SendStartedOnUtc = NULL,
+                    LastErrorCode = ?
+                WHERE EventId = ?
+                AND LockToken = ?
+                AND Status = 'Processing'
+                AND LockedUntilUtc > ?
+                AND SendStartedOnUtc IS NOT NULL
+            `).run(
+                errorCode,
+                claim.eventId,
+                claim.lockToken,
+                now
+            );
+
+            this.requireUpdatedRow(result.changes);
+
+            return terminal
+                ? "Terminal"
+                : "Retryable";
         });
     }
 

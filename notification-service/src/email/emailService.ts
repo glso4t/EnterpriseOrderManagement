@@ -8,6 +8,11 @@ import type {
     EmailContent
 } from "./emailTemplates.js";
 
+import {
+    classifySmtpFailure,
+    SmtpFailureError
+} from "./smtpFailure.js";
+
 export interface EmailMessage extends EmailContent {
     to: string;
     eventId: string;
@@ -106,14 +111,21 @@ export function createEmailService(
         config.from,
 
         async (message) => {
-            const result = await transporter.sendMail(
-                message
-            );
+            try {
+                const result =
+                    await transporter.sendMail(message);
 
-            return {
-                accepted: result.accepted,
-                rejected: result.rejected
-            };
+                return {
+                    accepted: result.accepted,
+                    rejected: result.rejected
+                };
+
+            } catch (error: unknown) {
+
+                throw new SmtpFailureError(
+                    classifySmtpFailure(error)
+                );
+            }
         }
     );
 }

@@ -1,6 +1,4 @@
-import {
-    createHash
-} from "node:crypto";
+import { createHash } from "node:crypto";
 
 import type {
     ReceivedOrderEvent
@@ -15,8 +13,14 @@ import type {
 } from "./inboxMessage.js";
 
 import {
-    InboxDeferredError
+    InboxDeferredError,
+    InboxRetryableError,
+    InboxTerminalError
 } from "./inboxMessage.js";
+
+import {
+    SmtpFailureError
+} from "../email/smtpFailure.js";
 
 import type {
     InboxRepository
@@ -28,7 +32,6 @@ export function createInboxIdentity(
 
     const payload = event.payload;
 
-    // Fixed property order for consistent hashing.
     const normalized = {
         eventType: event.type,
 
@@ -36,7 +39,6 @@ export function createInboxIdentity(
             payload.eventId.toLowerCase(),
 
         orderId: payload.orderId,
-
         customerId: payload.customerId,
 
         customer: {
@@ -54,17 +56,16 @@ export function createInboxIdentity(
         schemaVersion: payload.schemaVersion
     };
 
-    const payloadHash = createHash("sha256")
-        .update(
-            JSON.stringify(normalized),
-            "utf8"
-        )
-        .digest("hex");
-
     return {
         eventId: normalized.eventId,
         eventType: event.type,
-        payloadHash
+
+        payloadHash: createHash("sha256")
+            .update(
+                JSON.stringify(normalized),
+                "utf8"
+            )
+            .digest("hex")
     };
 }
 
@@ -95,16 +96,14 @@ export class InboxProcessor {
             return;
         }
 
+        if (result.kind === "Terminal") {
+            throw new InboxTerminalError();
+        }
+
         if (
             result.kind === "Busy" ||
             result.kind === "Uncertain"
         ) {
-
-            console.warn(
-                `[Inbox] Event deferred. ` +
-                `Reason: ${result.kind}, ` +
-                `EventId: ${identity.eventId}`
-            );
 
             throw new InboxDeferredError(
                 result.kind
@@ -118,32 +117,43 @@ export class InboxProcessor {
             `EventId: ${claim.eventId}`
         );
 
-        // Persist intent BEFORE calling the
-        // external notification operation.
         this.repository.markSendStarted(claim);
 
         try {
             await this.dispatch(event);
 
-        } catch (error) {
+        } catch (error: unknown) {
 
-            //conservative classification.
-            // Any failure after SendStarted is uncertain.
-            try {
-                this.repository.markUncertain(claim);
+            if (
+                error instanceof SmtpFailureError &&
+                (
+                    error.kind === "Transient" ||
+                    error.kind === "Permanent"
+                )
+            ) {
 
-            } catch {
-                console.error(
-                    `[Inbox] Could not record uncertain state. ` +
-                    `EventId: ${claim.eventId}`
-                );
+                const disposition =
+                    this.repository.markKnownSmtpFailure(
+                        claim,
+                        error.kind
+                    );
+
+                if (disposition === "Retryable") {
+                    throw new InboxRetryableError();
+                }
+
+                throw new InboxTerminalError();
             }
 
-            throw error;
+            // Unknown SMTP result or unexpected
+            // handler failure.
+            this.repository.markUncertain(claim);
+
+            throw new InboxDeferredError(
+                "Uncertain"
+            );
         }
 
-        // If this operation fails, do not ACK.
-        // Expired processing can later become Uncertain.
         this.repository.markCompleted(claim);
 
         console.log(
