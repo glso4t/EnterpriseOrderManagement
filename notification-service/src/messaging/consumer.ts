@@ -21,20 +21,10 @@ import {
 } from "./rabbitmq.js";
 
 import {
-    decideFailure,
-    RETRY_COUNT_HEADER
-} from "./retryPolicy.js";
+    runConsumerSession
+} from "./consumerSession.js";
 
-import {
-    declareRetryTopology
-} from "./retryTopology.js";
-
-import {
-    buildTransfer,
-    publishConfirmed
-} from "./retryPublisher.js";
-
-type DeliveryChannel = Pick<
+export type DeliveryChannel = Pick<
     Channel,
     "ack" | "reject"
 >;
@@ -151,233 +141,29 @@ export async function processDelivery(
 
 export async function runConsumer(
     config: RabbitMqConfig,
-    dispatch: EventDispatcher
+
+    dispatch: EventDispatcher,
+
+    signal: AbortSignal =
+        new AbortController().signal,
+
+    onReady: () => void = () => {}
 ): Promise<void> {
 
-    const connection =
-        await connectRabbitMq(config);
+    await runConsumerSession(
+        {
+            openConnection: () =>
+                connectRabbitMq(config),
 
-    let channel: Channel | undefined;
+            queueName: config.queueName,
 
-    let stopping = false;
+            prefetch: config.prefetch
+        },
 
-    const activeDeliveries =
-        new Set<Promise<void>>();
+        dispatch,
 
-    let stopConsumer!: (reason: Error) => void;
+        signal,
 
-    const stopped = new Promise<Error>((resolve) => {
-        stopConsumer = (reason: Error): void => {
-            if (stopping) {
-                return;
-            }
-
-            stopping = true;
-
-            resolve(reason);
-        };
-    });
-
-    connection.on("error", () => {
-        stopConsumer(
-            new Error("RabbitMQ connection error.")
-        );
-    });
-
-    connection.on("close", () => {
-        stopConsumer(
-            new Error("RabbitMQ connection closed.")
-        );
-    });
-
-    try {
-        channel = await connection.createChannel();
-
-        const consumerChannel = channel;
-
-        consumerChannel.on("error", () => {
-            stopConsumer(
-                new Error("RabbitMQ channel error.")
-            );
-        });
-
-        consumerChannel.on("close", () => {
-            stopConsumer(
-                new Error("RabbitMQ channel closed.")
-            );
-        });
-
-        await consumerChannel.checkQueue(
-            config.queueName
-        );
-
-        await declareRetryTopology(
-            consumerChannel,
-            config.queueName
-        );
-
-        await consumerChannel.prefetch(
-            config.prefetch
-        );
-
-        if (stopping) {
-            throw await stopped;
-        }
-
-        const handleFailure: DeliveryFailureHandler =
-            async (message, error) => {
-
-            const decision = decideFailure(
-                error,
-
-                message.properties.headers?.[
-                    RETRY_COUNT_HEADER
-                ]
-            );
-
-            if (decision.action === "Stop") {
-                throw error;
-            }
-
-            if (stopping) {
-                throw new Error(
-                    "Cannot transfer delivery while stopping."
-                );
-            }
-
-            const transferChannel =
-                await connection.createConfirmChannel();
-
-            // Keep an error listener for the complete
-            // lifecycle of this temporary channel.
-            transferChannel.on("error", () => {
-                stopConsumer(new Error(
-                    "Failure transfer channel error."
-                ));
-            });
-
-            try {
-
-                if (stopping) {
-                    throw new Error(
-                        "Consumer stopped before transfer."
-                    );
-                }
-
-                const transfer = buildTransfer(
-                    message,
-                    decision
-                );
-
-                await publishConfirmed(
-                    transferChannel,
-                    transfer
-                );
-
-                console.log(
-                    `[Retry] Transfer confirmed. ` +
-                    `Action: ${decision.action}, ` +
-                    `Reason: ${decision.reason}`
-                );
-
-            } finally {
-
-                await transferChannel.close().catch(
-                    () => {
-
-                        stopConsumer(new Error(
-                            "Could not close transfer channel."
-                        ));
-                    }
-                );
-            }
-        };
-
-        const subscription =
-            await consumerChannel.consume(
-                config.queueName,
-
-                (message) => {
-                    if (message === null) {
-                        stopConsumer(
-                            new Error(
-                                "RabbitMQ cancelled the consumer."
-                            )
-                        );
-
-                        return;
-                    }
-
-                    if (stopping) {
-                        return;
-                    }
-
-                    const deliveryTask = processDelivery(
-                        consumerChannel,
-                        message,
-                        dispatch,
-                        () => !stopping,
-                        handleFailure
-                    ).catch(() => {
-                        stopConsumer(
-                            new Error(
-                                "Unexpected message processing or transfer failure."
-                            )
-                        );
-                    });
-
-                    activeDeliveries.add(deliveryTask);
-
-                    void deliveryTask.then(() => {
-                        activeDeliveries.delete(
-                            deliveryTask
-                        );
-                    });
-                },
-
-                {
-                    noAck: false
-                }
-            );
-
-        if (!stopping) {
-            console.log(
-                `[Consumer] Listening on queue: ` +
-                `${config.queueName}`
-            );
-
-            console.log(
-                `[Consumer] Consumer tag: ` +
-                `${subscription.consumerTag}`
-            );
-
-            console.log(
-                `[Consumer] Prefetch: ${config.prefetch}`
-            );
-        }
-
-        const reason = await stopped;
-
-        throw reason;
-    } finally {
-        stopping = true;
-
-        if (channel !== undefined) {
-            await channel.close().catch(() => {
-                console.warn(
-                    "[RabbitMQ] Could not gracefully close channel."
-                );
-            });
-        }
-
-        await connection.close().catch(() => {
-            console.warn(
-                "[RabbitMQ] Could not gracefully close connection."
-            );
-        });
-
-        await Promise.allSettled(
-            Array.from(activeDeliveries)
-        );
-    }
+        onReady
+    );
 }

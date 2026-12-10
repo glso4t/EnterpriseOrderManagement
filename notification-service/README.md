@@ -237,3 +237,51 @@ future improvements.
 
 The system does not guarantee exactly-once
 SMTP delivery.
+
+
+## Consumer Recovery and Graceful Shutdown
+
+The Notification Service uses a recovery supervisor
+to manage sequential RabbitMQ consumer sessions.
+
+Each session owns its RabbitMQ connection,
+consumer channel, confirm channel and subscription.
+
+The SQLite Inbox and EmailService remain available
+across consumer reconnections.
+
+Recognized transient transport failures use
+exponential reconnect backoff with jitter.
+
+Reconnect delays grow from 1 second to a maximum
+of 30 seconds.
+
+A stable session resets the recovery counter.
+
+Shutdown is requested through SIGINT or SIGTERM.
+
+During graceful shutdown:
+
+1. Stop admitting new deliveries.
+2. Cancel the consumer subscription.
+3. Drain active deliveries.
+4. Close RabbitMQ session resources.
+5. Close the SQLite Inbox.
+
+Configuration:
+
+    SHUTDOWN_TIMEOUT_SECONDS=30
+
+Connection loss disables further settlement on
+the failed session.
+
+If session cleanup cannot be verified, the process
+exits instead of starting another session.
+
+A deadline does not cancel an underlying Promise.
+
+An external process supervisor is recommended
+for process-level restart and hard shutdown limits.
+
+The Inbox does not guarantee exactly-once SMTP
+delivery.

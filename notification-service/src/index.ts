@@ -3,14 +3,16 @@ import {
 } from "./config/env.js";
 
 import {
-    loadSmtpConfig,
-    SmtpConfigurationError
+    loadSmtpConfig
 } from "./config/smtpConfig.js";
 
 import {
-    loadInboxConfig,
-    InboxConfigurationError
+    loadInboxConfig
 } from "./config/inboxConfig.js";
+
+import {
+    loadLifecycleConfig
+} from "./config/lifecycleConfig.js";
 
 import {
     openInboxDatabase
@@ -40,36 +42,55 @@ import {
     runConsumer
 } from "./messaging/consumer.js";
 
+import {
+    runWithRecovery
+} from "./lifecycle/recoverySupervisor.js";
+
+import {
+    installShutdownHandlers
+} from "./lifecycle/shutdown.js";
+
+import {
+    UnsafeCleanupError
+} from "./lifecycle/recoveryPolicy.js";
+
 async function main(): Promise<void> {
 
     console.log(
         "[NotificationService] Starting..."
     );
 
-    const config = loadConfig();
+    const config =
+        loadConfig();
 
-    const smtpConfig = loadSmtpConfig();
+    const smtpConfig =
+        loadSmtpConfig();
 
-    const inboxConfig = loadInboxConfig();
+    const inboxConfig =
+        loadInboxConfig();
 
-    const database = openInboxDatabase(
-        inboxConfig.databasePath
-    );
+    const lifecycleConfig =
+        loadLifecycleConfig();
+
+    const database =
+        openInboxDatabase(
+            inboxConfig.databasePath
+        );
+
+    const shutdown =
+        installShutdownHandlers(
+            lifecycleConfig.shutdownTimeoutMs
+        );
 
     try {
-        console.log(
-            `[NotificationService] Environment: ` +
-            `${config.nodeEnv}`
-        );
 
-        const repository = new InboxRepository(
-            database,
-            inboxConfig.leaseMilliseconds
-        );
+        const repository =
+            new InboxRepository(
 
-        console.log(
-            "[NotificationService] Inbox database initialized."
-        );
+                database,
+
+                inboxConfig.leaseMilliseconds
+            );
 
         const emailService =
             createEmailService(smtpConfig);
@@ -77,80 +98,97 @@ async function main(): Promise<void> {
         const handlers =
             createOrderHandlers(emailService);
 
-        const inboxProcessor = new InboxProcessor(
-            repository,
+        const inboxProcessor =
+            new InboxProcessor(
 
-            (event) =>
-                dispatchOrderEvent(event, handlers)
+                repository,
+
+                event =>
+                    dispatchOrderEvent(
+                        event,
+                        handlers
+                    )
+            );
+
+        console.log(
+            "[NotificationService] Inbox initialized."
         );
 
         console.log(
-            "[NotificationService] Email service configured."
+            "[NotificationService] Recovery supervisor starting."
+        );
+
+        await runWithRecovery(
+
+            (signal, onReady) =>
+
+                runConsumer(
+
+                    config.rabbitMq,
+
+                    event =>
+                        inboxProcessor.process(
+                            event
+                        ),
+
+                    signal,
+
+                    onReady
+                ),
+
+            shutdown.signal
         );
 
         console.log(
-            "[NotificationService] Starting RabbitMQ consumer..."
+            "[NotificationService] Consumer stopped."
         );
 
-        await runConsumer(
-            config.rabbitMq,
+    } catch (error: unknown) {
 
-            (event) =>
-                inboxProcessor.process(event)
-        );
+        if (
+            error instanceof UnsafeCleanupError
+        ) {
+
+            console.error(
+                "[NotificationService] " +
+                "Unsafe cleanup. Forcing process exit."
+            );
+
+            // Do not close the database while
+            // an abandoned task may still use it.
+            // The OS releases process-owned resources.
+            process.exit(1);
+        }
+
+        throw error;
 
     } finally {
 
-        database.close();
+        try {
 
-        console.log(
-            "[NotificationService] Inbox database closed."
-        );
+            database.close();
+
+            console.log(
+                "[NotificationService] Inbox database closed."
+            );
+
+        } finally {
+
+            shutdown.dispose();
+        }
     }
 }
 
 main().catch((error: unknown) => {
 
-    if (
-        error instanceof SmtpConfigurationError ||
-        error instanceof InboxConfigurationError
-    ) {
+    console.error(
 
-        console.error(
-            `[NotificationService] ${error.message}`
-        );
+        "[NotificationService] Fatal application failure.",
 
-    } else if (error instanceof Error) {
-
-        const safeConfigError =
-            error.message.startsWith(
-                "Missing required environment variable:"
-            ) ||
-            error.message ===
-                "RABBITMQ_PORT must be an integer between 1 and 65535." ||
-            error.message ===
-                "RABBITMQ_PREFETCH must be an integer between 1 and 100.";
-
-        if (safeConfigError) {
-
-            console.error(
-                `[NotificationService] ${error.message}`
-            );
-
-        } else {
-
-            console.error(
-                "[NotificationService] Consumer stopped unexpectedly.",
-                `Error type: ${error.name}`
-            );
-        }
-
-    } else {
-
-        console.error(
-            "[NotificationService] An unexpected error occurred."
-        );
-    }
+        error instanceof Error
+            ? `Error type: ${error.name}`
+            : "Unknown error"
+    );
 
     process.exitCode = 1;
 });

@@ -21,10 +21,11 @@ export async function connectRabbitMq(
             username: config.username,
             password: config.password,
             vhost: config.virtualHost,
-            heartbeat: 30
+            heartbeat: 15
         },
         {
-            timeout: 5000
+            timeout: 5000,
+            noDelay: true
         }
     );
 
