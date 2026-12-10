@@ -291,12 +291,16 @@ export async function runConsumerSession(
                 const operation =
                     transferTail.then(async () => {
 
-                        if (!lifecycle.canSettle()) {
+                if (!lifecycle.canSettle()) {
 
-                            throw new Error(
-                                "Session cannot transfer messages."
-                            );
-                        }
+                    if (lifecycle.hasFailed) {
+                        throw lifecycle.error;
+                    }
+
+                    throw new Error(
+                        "Session cannot transfer messages."
+                    );
+                }
 
                         await publishConfirmed(
                             publisher,

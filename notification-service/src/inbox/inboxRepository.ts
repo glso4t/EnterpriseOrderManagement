@@ -221,6 +221,46 @@ export class InboxRepository {
         });
     }
 
+
+    get leaseRenewalIntervalMs(): number {
+
+    return Math.max(
+        1,
+        Math.floor(this.leaseMilliseconds / 3)
+    );
+}
+
+    renewLease(claim: InboxClaim): void {
+
+        this.transaction(() => {
+
+            const now = this.nowUtc();
+
+            const newExpiration =
+                now + this.leaseMilliseconds;
+
+            const result = this.database.prepare(`
+                UPDATE InboxMessages
+                SET LockedUntilUtc = MAX(
+                    LockedUntilUtc, ?
+                )
+                WHERE EventId = ?
+                AND LockToken = ?
+                AND Status = 'Processing'
+                AND LockedUntilUtc > ?
+            `).run(
+                newExpiration,
+                claim.eventId,
+                claim.lockToken,
+                now
+            );
+
+            this.requireUpdatedRow(
+                result.changes
+            );
+        });
+    }
+
     markSendStarted(claim: InboxClaim): void {
 
         this.transaction(() => {

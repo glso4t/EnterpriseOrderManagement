@@ -26,6 +26,10 @@ import type {
     InboxRepository
 } from "./inboxRepository.js";
 
+import {
+    startLeaseHeartbeat
+} from "./leaseHeartbeat.js";
+
 export function createInboxIdentity(
     event: ReceivedOrderEvent
 ): InboxIdentity {
@@ -97,6 +101,7 @@ export class InboxProcessor {
         }
 
         if (result.kind === "Terminal") {
+
             throw new InboxTerminalError();
         }
 
@@ -117,48 +122,74 @@ export class InboxProcessor {
             `EventId: ${claim.eventId}`
         );
 
-        this.repository.markSendStarted(claim);
+        const heartbeat = startLeaseHeartbeat(
+
+            () => this.repository.renewLease(claim),
+
+            this.repository.leaseRenewalIntervalMs
+        );
 
         try {
-            await this.dispatch(event);
 
-        } catch (error: unknown) {
+            heartbeat.check();
 
-            if (
-                error instanceof SmtpFailureError &&
-                (
-                    error.kind === "Transient" ||
-                    error.kind === "Permanent"
-                )
-            ) {
+            this.repository.markSendStarted(claim);
 
-                const disposition =
-                    this.repository.markKnownSmtpFailure(
-                        claim,
-                        error.kind
-                    );
+            try {
 
-                if (disposition === "Retryable") {
-                    throw new InboxRetryableError();
+                await this.dispatch(event);
+
+            } catch (error: unknown) {
+
+                // Do not change the processing state
+                // after a failed ownership renewal.
+                heartbeat.stop();
+                heartbeat.check();
+
+                if (
+                    error instanceof SmtpFailureError &&
+                    (
+                        error.kind === "Transient" ||
+                        error.kind === "Permanent"
+                    )
+                ) {
+
+                    const disposition =
+                        this.repository.markKnownSmtpFailure(
+                            claim,
+                            error.kind
+                        );
+
+                    if (disposition === "Retryable") {
+
+                        throw new InboxRetryableError();
+                    }
+
+                    throw new InboxTerminalError();
                 }
 
-                throw new InboxTerminalError();
+                this.repository.markUncertain(claim);
+
+                throw new InboxDeferredError(
+                    "Uncertain"
+                );
             }
 
-            // Unknown SMTP result or unexpected
-            // handler failure.
-            this.repository.markUncertain(claim);
+            heartbeat.stop();
 
-            throw new InboxDeferredError(
-                "Uncertain"
+            heartbeat.check();
+
+            this.repository.markCompleted(claim);
+
+            console.log(
+                `[Inbox] Event completed. ` +
+                `EventId: ${claim.eventId}`
             );
+
+        } finally {
+
+            // Idempotent timer cleanup.
+            heartbeat.stop();
         }
-
-        this.repository.markCompleted(claim);
-
-        console.log(
-            `[Inbox] Event completed. ` +
-            `EventId: ${claim.eventId}`
-        );
     }
 }

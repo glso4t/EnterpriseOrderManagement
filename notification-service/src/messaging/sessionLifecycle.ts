@@ -1,3 +1,7 @@
+import {
+    isRecoverableFailure
+} from "../lifecycle/recoveryPolicy.js";
+
 export class SessionLifecycle {
 
     private accepting = true;
@@ -56,12 +60,24 @@ export class SessionLifecycle {
 
         this.settlementAllowed = false;
 
-        if (this.failure === undefined) {
+        const candidate = error ?? new Error(
+            "Unknown session failure."
+        );
 
-            this.failure =
-                error ?? new Error(
-                    "Unknown session failure."
-                );
+        const firstFailure =
+            this.failure === undefined;
+
+        const fatalOverridesRecoverable =
+            !firstFailure &&
+            isRecoverableFailure(this.failure) &&
+            !isRecoverableFailure(candidate);
+
+        if (
+            firstFailure ||
+            fatalOverridesRecoverable
+        ) {
+
+            this.failure = candidate;
         }
 
         this.notifyStop();
