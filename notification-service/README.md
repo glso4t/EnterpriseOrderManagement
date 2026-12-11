@@ -285,3 +285,62 @@ for process-level restart and hard shutdown limits.
 
 The Inbox does not guarantee exactly-once SMTP
 delivery.
+
+
+## Integration Testing and Final Hardening
+
+The Notification Service supports persistent
+Inbox processing, atomic claims and lease renewal.
+
+Active processing leases are renewed approximately
+every one third of the configured lease duration.
+
+SMTP connections use explicit connection,
+greeting and socket inactivity timeouts.
+
+Fatal session errors take precedence over
+recoverable session failures.
+
+### Regression Tests
+
+    npm test
+
+Expected baseline: 147 tests.
+
+### Infrastructure Integration Tests
+
+Requirements:
+
+- Node.js 24
+- Docker
+- Dedicated RabbitMQ test broker on port 5673
+- Loopback SMTP test port 2526 available
+- Retry quorum policies configured
+
+    npm run test:integration
+
+Expected baseline: 13 integration tests.
+
+The integration suite uses real RabbitMQ,
+SQLite, SMTP communication and child processes.
+
+It verifies duplicate protection, delayed retries,
+DLQ routing, mandatory returns, connection recovery,
+graceful shutdown and processing lease renewal.
+
+Never run these tests against production or shared
+development queues. The dedicated test broker
+contains disposable test data.
+
+The combined expected Node.js test count is 160.
+
+### Known Limitations
+
+- No exactly-once SMTP delivery guarantee.
+- SQLite requires a shared local database for
+  coordination between local consumer instances.
+- No automated DLQ reconciliation or replay.
+- No persistent consumer retry scheduling deadline.
+- Full distributed crash testing remains incomplete.
+- Production observability and deployment hardening
+  are separate milestones.
