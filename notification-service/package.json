@@ -13,7 +13,9 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "start": "node --env-file-if-exists=.env dist/index.js",
     "dev": "npm run build && npm start",
-    "test": "npm run build && node --test"
+    "test": "npm run build && node --test tests/*.test.js",
+    "test:integration": "npm run build && node --test --test-concurrency=1 tests/integration/*.test.js"
+  
   },
   "dependencies": {
     "amqplib": "0.10.9",
@@ -23,6 +25,7 @@
   "devDependencies": {
     "@types/amqplib": "0.10.8",
     "@types/node": "24.19.4",
+    "smtp-server": "3.21.11",
     "typescript": "5.9.3"
   }
 }

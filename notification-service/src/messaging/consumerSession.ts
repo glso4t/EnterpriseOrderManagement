@@ -399,8 +399,11 @@ export async function runConsumerSession(
 
     async function cleanup(): Promise<void> {
 
+        // Stop accepting new deliveries.
         lifecycle.requestShutdown();
 
+        // Cancel the consumer while the transport
+        // is still available.
         if (
             !lifecycle.hasFailed &&
             consumerChannel !== undefined &&
@@ -423,8 +426,8 @@ export async function runConsumerSession(
             }
         }
 
-        // Do not close the SQLite database while
-        // delivery processing is still active.
+        // Wait for all active delivery processing.
+        // The SQLite database must remain available.
         await lifecycle.drain();
 
         // No new delivery or transfer can
@@ -433,19 +436,66 @@ export async function runConsumerSession(
 
         closing = true;
 
-        // A confirmed connection close also
-        // closes all channels owned by it.
-        if (
-            connection !== undefined &&
-            !connectionClosed
-        ) {
+        try {
 
-            await connection.close();
+            // Graceful shutdown:
+            // Close the consumer channel explicitly
+            // before closing the connection.
+            //
+            // This allows buffered channel operations,
+            // including ACKs, to be transmitted.
+
+            if (
+                !lifecycle.hasFailed &&
+                consumerChannel !== undefined &&
+                !consumerChannelClosed &&
+                !connectionClosed
+            ) {
+
+                await consumerChannel.close();
+
+                console.log(
+                    "[Consumer] Consumer channel closed."
+                );
+            }
+
+            // Close the session-owned retry publisher
+            // channel after active processing completes.
+
+            if (
+                !lifecycle.hasFailed &&
+                transferChannel !== undefined &&
+                !transferChannelClosed &&
+                !connectionClosed
+            ) {
+
+                await transferChannel.close();
+
+                console.log(
+                    "[Consumer] Transfer channel closed."
+                );
+            }
+
+        } finally {
+
+            // Always attempt to release the connection,
+            // even when an explicit channel close fails.
+
+            if (
+                connection !== undefined &&
+                !connectionClosed
+            ) {
+
+                await connection.close();
+
+                console.log(
+                    "[Consumer] Connection closed."
+                );
+            }
         }
 
-        // If a connection was closed by the broker,
-        // its channels are already invalidated.
-        // Never reuse them in another session.
+        // Never reuse closed channels
+        // in another consumer session.
 
         console.log(
             "[Consumer] Session resources released."
