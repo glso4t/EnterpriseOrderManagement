@@ -19,6 +19,7 @@ import {
     createDelivery
 } from "./helpers/inboxFixtures.js";
 
+
 function createFakeBroker() {
 
     const calls = [];
@@ -32,7 +33,12 @@ function createFakeBroker() {
     const publisher =
         new EventEmitter();
 
+    // Signals that consumer cancellation
+    // has been requested.
+    const cancelled = deferred();
+
     let deliveryCallback;
+
 
     channel.checkQueue =
         async () => ({});
@@ -52,6 +58,7 @@ function createFakeBroker() {
     channel.prefetch =
         async () => ({});
 
+
     channel.consume =
         async (queue, callback) => {
 
@@ -62,27 +69,55 @@ function createFakeBroker() {
             };
         };
 
+
     channel.cancel =
         async () => {
 
             calls.push("cancel");
+
+            cancelled.resolve();
         };
+
 
     channel.ack = () => {
 
         calls.push("ack");
     };
 
+
     channel.reject = () => {
 
         calls.push("reject");
     };
 
+
+    // NEW: Simulate the consumer channel close.
+    channel.close =
+        async () => {
+
+            calls.push("consumer-channel-close");
+
+            channel.emit("close");
+        };
+
+
+    // NEW: Simulate the transfer channel close.
+    publisher.close =
+        async () => {
+
+            calls.push("transfer-channel-close");
+
+            publisher.emit("close");
+        };
+
+
     connection.createChannel =
         async () => channel;
 
+
     connection.createConfirmChannel =
         async () => publisher;
+
 
     connection.close =
         async () => {
@@ -92,10 +127,14 @@ function createFakeBroker() {
             connection.emit("close");
         };
 
+
     return {
 
         calls,
+
         connection,
+
+        cancelled: cancelled.promise,
 
         options: {
 
@@ -115,6 +154,7 @@ function createFakeBroker() {
     };
 }
 
+
 function deferred() {
 
     let resolve;
@@ -132,121 +172,180 @@ function deferred() {
     };
 }
 
-test("graceful shutdown drains delivery before closing connection", async () => {
 
-    const broker = createFakeBroker();
+// -------------------------------------------------
+// Test 1 - Graceful Shutdown
+// -------------------------------------------------
 
-    const controller =
-        new AbortController();
+test(
+    "graceful shutdown drains delivery before closing connection",
 
-    const ready = deferred();
+    async () => {
 
-    const started = deferred();
+        const broker = createFakeBroker();
 
-    const finish = deferred();
+        const controller =
+            new AbortController();
 
-    const session = runConsumerSession(
+        const ready = deferred();
 
-        broker.options,
+        const started = deferred();
 
-        async () => {
+        const finish = deferred();
 
-            started.resolve();
 
-            await finish.promise;
+        const session = runConsumerSession(
 
-            broker.calls.push("processing-complete");
-        },
+            broker.options,
 
-        controller.signal,
+            async () => {
 
-        ready.resolve
-    );
+                started.resolve();
 
-    await ready.promise;
+                await finish.promise;
 
-    broker.deliver(
-        createDelivery(createEvent())
-    );
+                broker.calls.push(
+                    "processing-complete"
+                );
+            },
 
-    await started.promise;
+            controller.signal,
 
-    controller.abort();
+            ready.resolve
+        );
 
-    assert.equal(
-        broker.calls.includes("connection-close"),
-        false
-    );
 
-    finish.resolve();
+        await ready.promise;
 
-    await session;
 
-    assert.ok(broker.calls.includes("cancel"));
+        broker.deliver(
+            createDelivery(createEvent())
+        );
 
-    const completedIndex = broker.calls.indexOf("processing-complete");
-    const ackIndex = broker.calls.indexOf("ack");
-    const closeIndex = broker.calls.indexOf("connection-close");
 
-    assert.ok(completedIndex !== -1);
-    assert.ok(ackIndex > completedIndex);
-    assert.equal(closeIndex, broker.calls.length - 1);
-});
+        await started.promise;
 
-test("connection loss drains active processing without ACK", async () => {
 
-    const broker = createFakeBroker();
+        // Request graceful shutdown.
+        controller.abort();
 
-    const controller =
-        new AbortController();
 
-    const ready = deferred();
+        // Wait until the consumer has been cancelled.
+        await broker.cancelled;
 
-    const started = deferred();
 
-    const finish = deferred();
+        // The active delivery has not finished.
+        // No ACK or resource close is allowed yet.
+        assert.deepEqual(
+            broker.calls,
+            ["cancel"]
+        );
 
-    const session = runConsumerSession(
 
-        broker.options,
+        // Allow the active delivery to complete.
+        finish.resolve();
 
-        async () => {
 
-            started.resolve();
+        // Wait for the entire shutdown procedure.
+        await session;
 
-            await finish.promise;
 
-            broker.calls.push(
-                "processing-complete"
-            );
-        },
+        // Verify the exact shutdown sequence.
+        assert.deepEqual(
+            broker.calls,
+            [
+                "cancel",
 
-        controller.signal,
+                "processing-complete",
 
-        ready.resolve
-    );
+                "ack",
 
-    const failure = assert.rejects(
-        session,
-        RecoverableSessionError
-    );
+                "consumer-channel-close",
 
-    await ready.promise;
+                "transfer-channel-close",
 
-    broker.deliver(
-        createDelivery(createEvent())
-    );
+                "connection-close"
+            ]
+        );
+    }
+);
 
-    await started.promise;
 
-    broker.connection.emit("close");
+// -------------------------------------------------
+// Test 2 - Unexpected Connection Loss
+// -------------------------------------------------
 
-    finish.resolve();
+test(
+    "connection loss drains active processing without ACK",
 
-    await failure;
+    async () => {
 
-    assert.deepEqual(
-        broker.calls,
-        ["processing-complete"]
-    );
-});
+        const broker = createFakeBroker();
+
+        const controller =
+            new AbortController();
+
+        const ready = deferred();
+
+        const started = deferred();
+
+        const finish = deferred();
+
+
+        const session = runConsumerSession(
+
+            broker.options,
+
+            async () => {
+
+                started.resolve();
+
+                await finish.promise;
+
+                broker.calls.push(
+                    "processing-complete"
+                );
+            },
+
+            controller.signal,
+
+            ready.resolve
+        );
+
+
+        const failure = assert.rejects(
+            session,
+            RecoverableSessionError
+        );
+
+
+        await ready.promise;
+
+
+        broker.deliver(
+            createDelivery(createEvent())
+        );
+
+
+        await started.promise;
+
+
+        // Simulate an unexpected connection loss.
+        broker.connection.emit("close");
+
+
+        // Allow active processing to complete.
+        finish.resolve();
+
+
+        await failure;
+
+
+        // No ACK and no additional resource
+        // close operations should be performed.
+        assert.deepEqual(
+            broker.calls,
+            ["processing-complete"]
+        );
+    }
+);

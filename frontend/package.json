@@ -8,8 +8,8 @@
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "runtime:info": "node scripts/runtime-info.js"
-
+    "runtime:info": "node scripts/runtime-info.js",
+    "test:config": "node --test tests/*.test.js"
   },
   "dependencies": {
     "react": "^19.3.1",
