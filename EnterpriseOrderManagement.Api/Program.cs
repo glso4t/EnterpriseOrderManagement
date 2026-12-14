@@ -1,4 +1,3 @@
-
 using EnterpriseOrderManagement.Api.Repositories;
 using EnterpriseOrderManagement.Api.Repositories.Interfaces;
 using EnterpriseOrderManagement.Api.Services;
@@ -35,18 +34,19 @@ builder.Services.AddControllers();
 // OpenAPI documentation
 builder.Services.AddOpenApi(options =>
 {
-    options.AddDocumentTransformer((document, context, cancellationToken) =>
-    {
-        document.Info = new Microsoft.OpenApi.OpenApiInfo
+    options.AddDocumentTransformer(
+        (document, context, cancellationToken) =>
         {
-            Title = "EnterpriseOrderManagement API",
-            Version = "v1",
-            Description =
-                "REST API for managing Products, Customers and Orders."
-        };
+            document.Info = new Microsoft.OpenApi.OpenApiInfo
+            {
+                Title = "EnterpriseOrderManagement API",
+                Version = "v1",
+                Description =
+                    "REST API for managing Products, Customers and Orders."
+            };
 
-        return Task.CompletedTask;
-    });
+            return Task.CompletedTask;
+        });
 
     options.AddDocumentTransformer<
         BearerSecuritySchemeTransformer>();
@@ -81,19 +81,27 @@ if (string.IsNullOrWhiteSpace(jwtSettings.Issuer) ||
 }
 
 builder.Services.Configure<JwtSettings>(
-    builder.Configuration.GetSection(JwtSettings.SectionName)
+    builder.Configuration.GetSection(
+        JwtSettings.SectionName
+    )
 );
 
-builder.Services.AddScoped<IJwtTokenService, JwtTokenService>();
+builder.Services.AddScoped<
+    IJwtTokenService,
+    JwtTokenService
+>();
 
 builder.Services.AddScoped<
     IRefreshTokenService,
     RefreshTokenService
 >();
 
+
 // JWT Bearer Authentication & Validation
 builder.Services
-    .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddAuthentication(
+        JwtBearerDefaults.AuthenticationScheme
+    )
     .AddJwtBearer(options =>
     {
         options.MapInboundClaims = false;
@@ -104,7 +112,9 @@ builder.Services
                 ValidateIssuerSigningKey = true,
 
                 IssuerSigningKey = new SymmetricSecurityKey(
-                    Encoding.UTF8.GetBytes(jwtSettings.SecretKey)
+                    Encoding.UTF8.GetBytes(
+                        jwtSettings.SecretKey
+                    )
                 ),
 
                 ValidateIssuer = true,
@@ -117,7 +127,8 @@ builder.Services
 
                 ClockSkew = TimeSpan.FromSeconds(30),
 
-                NameClaimType = JwtRegisteredClaimNames.Sub,
+                NameClaimType =
+                    JwtRegisteredClaimNames.Sub,
 
                 RoleClaimType = "role"
             };
@@ -127,8 +138,10 @@ builder.Services
 // Authorization
 builder.Services.AddAuthorization(options =>
 {
-    options.AddPolicy("AdminOnly", policy =>
-        policy.RequireRole("Admin"));
+    options.AddPolicy(
+        "AdminOnly",
+        policy => policy.RequireRole("Admin")
+    );
 });
 
 
@@ -181,31 +194,47 @@ builder.Services.AddRateLimiter(options =>
                             Window = TimeSpan.FromMinutes(1),
                             QueueLimit = 0,
                             AutoReplenishment = true
-                        }));
+                        }
+                )
+        );
 });
 
 
 // Error Handling
 builder.Services.AddProblemDetails();
 
-builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
+builder.Services.AddExceptionHandler<
+    GlobalExceptionHandler>();
 
-// Provides access to the current authenticated HTTP user.
+// Access to the current authenticated HTTP user
 builder.Services.AddHttpContextAccessor();
 
 // Database
-builder.Services.AddDbContext<EnterpriseOrderManagementDbContext>(
-    options =>
-        options.UseSqlServer(
-            builder.Configuration.GetConnectionString(
-                "DefaultConnection"))
-);
+// Resolve the connection string through
+// the registered configuration providers.
+builder.Services.AddDbContext<
+    EnterpriseOrderManagementDbContext>(
+        (serviceProvider, options) =>
+        {
+            var configuration = serviceProvider
+                .GetRequiredService<IConfiguration>();
+
+            var connectionString =
+                ApplicationConfiguration
+                    .GetRequiredConnectionString(
+                        configuration
+                    );
+
+            options.UseSqlServer(connectionString);
+        }
+    );
+
 // Unit of Work
-builder.Services.AddScoped<IUnitOfWork, EfUnitOfWork>();
+builder.Services.AddScoped<
+    IUnitOfWork,
+    EfUnitOfWork>();
 
 // Identity Registration
-// Important: AddIdentityCore does not override the JWT Bearer
-// authentication scheme with Identity application cookies.
 builder.Services
     .AddIdentityCore<ApplicationUser>(options =>
     {
@@ -222,11 +251,12 @@ builder.Services
             TimeSpan.FromMinutes(5);
         options.Lockout.MaxFailedAccessAttempts = 5;
         options.Lockout.AllowedForNewUsers = true;
-        // Development: email confirmation is not yet implemented.
+        // Email confirmation is not yet implemented.
         options.SignIn.RequireConfirmedEmail = false;
     })
     .AddRoles<IdentityRole>()
-    .AddEntityFrameworkStores<EnterpriseOrderManagementDbContext>()
+    .AddEntityFrameworkStores<
+        EnterpriseOrderManagementDbContext>()
     .AddSignInManager()
     .AddDefaultTokenProviders();
 
@@ -234,12 +264,17 @@ builder.Services
 // Inventory Settings
 builder.Services.Configure<InventorySettings>(
     builder.Configuration.GetSection(
-        InventorySettings.SectionName));
+        InventorySettings.SectionName
+    )
+);
 
 // RabbitMQ Settings
-builder.Services.Configure<RabbitMqSettings>(
-    builder.Configuration.GetSection(
-        RabbitMqSettings.SectionName));
+// Bind settings and validate them
+// during application startup.
+builder.Services.AddValidatedRabbitMqSettings(
+    builder.Configuration
+);
+
 
 // Product Services
 builder.Services.AddScoped<
@@ -280,40 +315,48 @@ builder.Services.AddScoped<
 // Domain Events
 builder.Services.AddScoped<
     IDomainEventDispatcher,
-    DomainEventDispatcher>();
-
+    DomainEventDispatcher
+>();
 
 builder.Services.AddScoped<
     IDomainEventHandler<OrderCreatedDomainEvent>,
-    OrderCreatedDomainEventHandler>();
+    OrderCreatedDomainEventHandler
+>();
 
 builder.Services.AddScoped<
     IDomainEventHandler<OrderConfirmedDomainEvent>,
-    OrderConfirmedDomainEventHandler>();
+    OrderConfirmedDomainEventHandler
+>();
 
 builder.Services.AddScoped<
     IDomainEventHandler<OrderCancelledDomainEvent>,
-    OrderCancelledDomainEventHandler>();
+    OrderCancelledDomainEventHandler
+>();
 
 builder.Services.AddScoped<
     ICustomerSnapshotProvider,
-    CustomerSnapshotProvider>();
+    CustomerSnapshotProvider
+>();
 
 builder.Services.AddScoped<
-    OutboxMessageClaimService>();
+    OutboxMessageClaimService
+>();
 
 builder.Services.AddScoped<
-    OutboxMessageCompletionService>();
+    OutboxMessageCompletionService
+>();
 
 builder.Services.AddScoped<
-    OutboxMessageLeaseRenewalService>();
+    OutboxMessageLeaseRenewalService
+>();
 
 // RabbitMQ Connection Factory
 builder.Services.AddSingleton<IConnectionFactory>(
     serviceProvider =>
     {
         var settings = serviceProvider
-            .GetRequiredService<IOptions<RabbitMqSettings>>()
+            .GetRequiredService<
+                IOptions<RabbitMqSettings>>()
             .Value;
         return new ConnectionFactory
         {
@@ -323,30 +366,48 @@ builder.Services.AddSingleton<IConnectionFactory>(
             Password = settings.Password,
             VirtualHost = settings.VirtualHost,
             AutomaticRecoveryEnabled = true,
-            NetworkRecoveryInterval = TimeSpan.FromSeconds(5),
+
+            NetworkRecoveryInterval =
+                TimeSpan.FromSeconds(5),
+
             TopologyRecoveryEnabled = true,
-            ClientProvidedName = "EnterpriseOrderManagement.Api"
+
+            ClientProvidedName =
+                "EnterpriseOrderManagement.Api"
         };
     });
 
 // RabbitMQ Connection
 builder.Services.AddSingleton<
     IRabbitMqConnectionManager,
-    RabbitMqConnectionManager>();
+    RabbitMqConnectionManager
+>();
 
 // RabbitMQ Publisher
 builder.Services.AddSingleton<
     IIntegrationEventPublisher,
-    RabbitMqIntegrationEventPublisher>();
+    RabbitMqIntegrationEventPublisher
+>();
 
 // RabbitMQ Topology
 builder.Services.AddHostedService<
-    RabbitMqTopologyHostedService>();
+    RabbitMqTopologyHostedService
+>();
 
+// Outbox Background Worker
 builder.Services.AddHostedService<
-    OutboxPublisherBackgroundService>();
+    OutboxPublisherBackgroundService
+>();
 
 var app = builder.Build();
+// Fail early if the database connection
+// string is missing
+// This validates configuration only.
+// It does not open a database connection.
+ApplicationConfiguration.GetRequiredConnectionString(
+    app.Configuration
+);
+
 
 // Centralized Exception Handling
 app.UseExceptionHandler();
@@ -375,9 +436,10 @@ app.UseCors(FrontendCorsPolicy);
 app.UseRateLimiter();
 
 
-// Authentication must run before Authorization.
+// Authentication
 app.UseAuthentication();
 
+// Authorization
 app.UseAuthorization();
 
 
@@ -393,10 +455,14 @@ if (app.Environment.IsDevelopment())
 
 
 // Identity Seeding
-// Runs only in Development.
-// Integration tests use the Testing environment,
-// so seeding does not run before their database migrations.
-if (app.Environment.IsDevelopment())
+// Development environment AND
+// IdentitySeeding:Enabled must both be true.
+//
+// Production database initialization will
+// be designed later.
+if (ApplicationConfiguration.ShouldSeedIdentity(
+        app.Environment.EnvironmentName,
+        app.Configuration))
 {
     await IdentitySeeder.SeedAsync(
         app.Services,
