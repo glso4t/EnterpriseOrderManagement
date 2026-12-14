@@ -1,5 +1,6 @@
-import { getStoredToken, 
-    saveToken 
+import {
+    getStoredToken,
+    saveToken
 } from "../auth/tokenStorage";
 
 import {
@@ -7,21 +8,23 @@ import {
     AUTH_TOKEN_REFRESHED_EVENT
 } from "../auth/authEvents";
 
+import {
+    resolveApiBaseUrl
+} from "../config/apiBaseUrl";
+
 
 let refreshPromise: Promise<string | null> | null = null;
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL;
 
-// checks if the API_BASE_URL is configured and removes any trailing slashes from the URL
+const API_BASE_URL =
+    import.meta.env.VITE_API_BASE_URL;
+
+// Support both absolute URLs and same-origin requests.
 function getBaseUrl(): string {
-    if (!API_BASE_URL) {
-        throw new Error(
-            "VITE_API_BASE_URL is not configured."
-        );
-    }
-    return API_BASE_URL.replace(/\/+$/, "");
+    return resolveApiBaseUrl(API_BASE_URL);
 }
 
-// makes an API request to the specified endpoint with the provided options, handling errors and returning the response
+// Makes an API request and handles authentication,
+// refresh tokens and API error responses.
 export async function apiRequest<T>(
     endpoint: string,
     options: RequestInit = {}
@@ -38,7 +41,8 @@ export async function apiRequest<T>(
         response.status === 401 &&
         !isAuthenticationEndpoint(normalizedEndpoint)
     ) {
-        const newAccessToken = await refreshAccessToken();
+        const newAccessToken =
+            await refreshAccessToken();
         if (!newAccessToken) {
             window.dispatchEvent(
                 new Event(AUTH_SESSION_EXPIRED_EVENT)
@@ -52,7 +56,9 @@ export async function apiRequest<T>(
             // If it still returns 401, end the session.
             if (response.status === 401) {
                 window.dispatchEvent(
-                    new Event(AUTH_SESSION_EXPIRED_EVENT)
+                    new Event(
+                        AUTH_SESSION_EXPIRED_EVENT
+                    )
                 );
             }
         }
@@ -65,16 +71,17 @@ export async function apiRequest<T>(
     if (response.status === 204) {
         return undefined as T;
     }
-    const responseText = await response.text();
+    const responseText =
+        await response.text();
     if (!responseText.trim()) {
         return undefined as T;
     }
     return JSON.parse(responseText) as T;
 }
 
-//support functions
 
-// extracts a meaningful error message from an API response, handling common error structures
+// Extracts a meaningful error message from
+// an API response.
 async function getApiErrorMessage(
     response: Response
 ): Promise<string> {
@@ -84,32 +91,47 @@ async function getApiErrorMessage(
     if (response.status === 403) {
         return "403 Forbidden: Admin role is required for this operation.";
     }
-    try {   // Attempt to parse the response body as JSON
-        const body: unknown = await response.json();
-        if (typeof body === "object" && body !== null) {    
-            const errorBody = body as Record<string, unknown>;
+    try {
+        // Attempt to parse the response body as JSON.
+        const body: unknown =
+            await response.json();
+
+        if (
+            typeof body === "object" &&
+            body !== null
+        ) {
+            const errorBody =
+                body as Record<string, unknown>;
             if (
                 typeof errorBody.errors === "object" &&
                 errorBody.errors !== null
             ) {
-                const validationMessages = Object.values(
-                    errorBody.errors as Record<string, unknown>
-                ).flatMap((value) =>
-                    Array.isArray(value)
-                        ? value.filter(
-                            (message): message is string =>
-                                typeof message === "string"
-                        )
-                        : []
-                );
+                const validationMessages =
+                    Object.values(
+                        errorBody.errors as
+                            Record<string, unknown>
+                    ).flatMap((value) =>
+                        Array.isArray(value)
+                            ? value.filter(
+                                (message):
+                                    message is string =>
+                                        typeof message ===
+                                        "string"
+                            )
+                            : []
+                    );
                 if (validationMessages.length > 0) {
                     return validationMessages.join(" ");
                 }
             }
-            if (typeof errorBody.detail === "string") {
+            if (
+                typeof errorBody.detail === "string"
+            ) {
                 return errorBody.detail;
             }
-            if (typeof errorBody.title === "string") {
+            if (
+                typeof errorBody.title === "string"
+            ) {
                 return errorBody.title;
             }
         }
@@ -119,7 +141,10 @@ async function getApiErrorMessage(
     return `Request failed. HTTP ${response.status}`;
 }
 
-function isAuthenticationEndpoint(endpoint: string): boolean {
+
+function isAuthenticationEndpoint(
+    endpoint: string
+): boolean {
     return (
         endpoint.startsWith("/api/v1/auth/login") ||
         endpoint.startsWith("/api/v1/auth/register") ||
@@ -128,8 +153,11 @@ function isAuthenticationEndpoint(endpoint: string): boolean {
     );
 }
 
-// returns the headers for API requests, including the current user's stored JWT
-function getApiHeaders(hasBody: boolean): HeadersInit {
+// Returns the headers for API requests,
+// including the current user's access token.
+function getApiHeaders(
+    hasBody: boolean
+): HeadersInit {
     const headers: Record<string, string> = {
         Accept: "application/json"
     };
@@ -138,7 +166,8 @@ function getApiHeaders(hasBody: boolean): HeadersInit {
         headers.Authorization = `Bearer ${token}`;
     }
     if (hasBody) {
-        headers["Content-Type"] = "application/json";
+        headers["Content-Type"] =
+            "application/json";
     }
     return headers;
 }
@@ -154,11 +183,17 @@ async function sendApiRequest(
         getApiHeaders(hasBody)
     );
     if (options.headers) {
-        const additionalHeaders = new Headers(options.headers);
+        const additionalHeaders =
+            new Headers(options.headers);
         additionalHeaders.forEach((value, key) => {
             headers.set(key, value);
         });
     }
+    // Direct mode:
+    // https://localhost:7287/api/v1/orders
+    //
+    // Same-origin mode:
+    // /api/v1/orders
     return fetch(
         `${getBaseUrl()}${endpoint}`,
         {
@@ -168,7 +203,10 @@ async function sendApiRequest(
     );
 }
 
-export async function refreshAccessToken(): Promise<string | null> {
+
+export async function refreshAccessToken():
+    Promise<string | null> {
+
     if (!refreshPromise) {
         refreshPromise = (async () => {
             const response = await fetch(
@@ -197,7 +235,9 @@ export async function refreshAccessToken(): Promise<string | null> {
             const data = await response.json() as {
                 accessToken?: unknown;
             };
-            if (typeof data.accessToken !== "string") {
+            if (
+                typeof data.accessToken !== "string"
+            ) {
                 throw new Error(
                     "Invalid refresh response."
                 );
@@ -206,7 +246,9 @@ export async function refreshAccessToken(): Promise<string | null> {
             saveToken(data.accessToken);
             // Notify React that the access token changed.
             window.dispatchEvent(
-                new Event(AUTH_TOKEN_REFRESHED_EVENT)
+                new Event(
+                    AUTH_TOKEN_REFRESHED_EVENT
+                )
             );
             return data.accessToken;
         })().finally(() => {

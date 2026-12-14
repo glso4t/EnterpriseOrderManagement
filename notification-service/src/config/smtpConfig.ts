@@ -13,40 +13,56 @@ export class SmtpConfigurationError extends Error {
         this.name = "SmtpConfigurationError";
     }
 }
+// Επιτρεπόμενα SMTP hostnames.
+// localhost και 127.0.0.1:
+// Υποστηρίζουν το υπάρχον local development.
+// mailpit:
+// Υποστηρίζει το μελλοντικό Docker Compose service.
+const allowedMailpitHosts = new Set([
+    "127.0.0.1",
+    "localhost",
+    "mailpit"
+]);
 
 export function loadSmtpConfig(
     env: NodeJS.ProcessEnv = process.env
 ): SmtpConfig {
 
-    const host = env.SMTP_HOST ?? "127.0.0.1";
+    // Διατηρούμε το υπάρχον local default.
+    const host =
+        env.SMTP_HOST ?? "127.0.0.1";
 
-    // Local development only.
-    if (
-        host !== "127.0.0.1" &&
-        host !== "localhost"
-    ) {
+    // Επιτρέπουμε μόνο τα αναμενόμενα Mailpit hostnames.
+    // Δεν ενεργοποιούμε ακόμη γενική υποστήριξη
+    // production SMTP servers.
+    if (!allowedMailpitHosts.has(host)) {
         throw new SmtpConfigurationError(
-            "SMTP_HOST must be a local Mailpit host."
+            "SMTP_HOST must be localhost, 127.0.0.1 or mailpit."
         );
     }
 
-    const rawPort = env.SMTP_PORT ?? "1025";
+    const rawPort =
+        env.SMTP_PORT ?? "1025";
 
     const port = Number(rawPort);
 
+    // Συνεχίζουμε να υποστηρίζουμε μόνο
+    // το SMTP port του Mailpit.
     if (
         !/^\d+$/.test(rawPort) ||
         port !== 1025
     ) {
         throw new SmtpConfigurationError(
-            "SMTP_PORT must be 1025 for local Mailpit testing."
+            "SMTP_PORT must be 1025 for Mailpit testing."
         );
     }
 
-    const from = env.EMAIL_FROM ??
-        "orders@example.test";
+    const from =
+        env.EMAIL_FROM ?? "orders@example.test";
 
-    const senderResult = z.email().safeParse(from);
+    // Validation της διεύθυνσης αποστολέα.
+    const senderResult =
+        z.email().safeParse(from);
 
     if (!senderResult.success) {
         throw new SmtpConfigurationError(
