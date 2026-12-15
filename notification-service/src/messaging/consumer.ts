@@ -147,7 +147,10 @@ export async function runConsumer(
     signal: AbortSignal =
         new AbortController().signal,
 
-    onReady: () => void = () => {}
+    onReady: () => void = () => {},
+
+    // Called when the session stops accepting deliveries.
+    onNotReady: () => void = () => {}
 ): Promise<void> {
 
     await runConsumerSession(
@@ -164,6 +167,8 @@ export async function runConsumer(
 
         signal,
 
-        onReady
+        onReady,
+
+        onNotReady
     );
 }

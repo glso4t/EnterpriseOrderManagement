@@ -115,7 +115,8 @@ export async function runConsumerSession(
     options: ConsumerSessionOptions,
     dispatch: EventDispatcher,
     signal: AbortSignal,
-    onReady: () => void
+    onReady: () => void,
+    onNotReady: () => void = () => {}
 ): Promise<void> {
 
     if (signal.aborted) {
@@ -124,6 +125,12 @@ export async function runConsumerSession(
     }
 
     const lifecycle = new SessionLifecycle();
+
+    // Update readiness when the session stops accepting
+    // deliveries, without waiting for cleanup to finish.
+    void lifecycle.stopped.then(() => {
+        onNotReady();
+    });
 
     let connection: RabbitConnection | undefined;
 
@@ -557,6 +564,10 @@ export async function runConsumerSession(
         }
 
     } finally {
+
+        // Ensure the session cannot remain marked
+        // ready after returning or throwing an error.
+        onNotReady();
 
         signal.removeEventListener(
             "abort",
