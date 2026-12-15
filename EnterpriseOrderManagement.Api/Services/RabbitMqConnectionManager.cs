@@ -1,4 +1,3 @@
-
 using EnterpriseOrderManagement.Api.Events.Integration;
 using EnterpriseOrderManagement.Api.Services.Interfaces;
 using RabbitMQ.Client;
@@ -16,11 +15,20 @@ public sealed class RabbitMqConnectionManager(
     ILogger<RabbitMqConnectionManager> logger)
     : IRabbitMqConnectionManager, IAsyncDisposable
 {
-    private readonly SemaphoreSlim _semaphore = new(1, 1);
+    private readonly SemaphoreSlim _semaphore =
+        new(1, 1);
 
-    private IConnection? _connection;
+    // The health check can observe the connection
+    // without initiating a new connection attempt.
+    private volatile IConnection? _connection;
 
-    private bool _disposed;
+    private volatile bool _disposed;
+
+    // Passive connection-state inspection.
+    public bool IsConnected =>
+        !_disposed &&
+        _connection?.IsOpen == true;
+
 
     public async Task<IConnection> GetConnectionAsync(
         CancellationToken cancellationToken = default)
@@ -43,23 +51,27 @@ public sealed class RabbitMqConnectionManager(
                     return _connection;
                 }
 
-                // A closed connection may be undergoing automatic
-                // recovery. Do not create a second connection.
+                // A closed connection may be undergoing
+                // automatic recovery.
+                // Do not create a second connection.
                 throw new RabbitMqConnectionUnavailableException(
                     "RabbitMQ connection is currently unavailable. " +
                     "The existing connection has been retained.");
             }
 
             logger.LogInformation(
-                "Creating the initial RabbitMQ connection.");
+                "Creating the initial RabbitMQ connection."
+            );
 
-            // If this fails, _connection remains null and a later
-            // call can retry the initial connection attempt.
+            // If creation fails, the connection remains null.
             _connection = await connectionFactory
-                .CreateConnectionAsync(cancellationToken);
+                .CreateConnectionAsync(
+                    cancellationToken
+                );
 
             logger.LogInformation(
-                "RabbitMQ connection established.");
+                "RabbitMQ connection established."
+            );
 
             return _connection;
         }
@@ -101,12 +113,12 @@ public sealed class RabbitMqConnectionManager(
             {
                 logger.LogWarning(
                     exception,
-                    "Could not gracefully close the RabbitMQ connection.");
+                    "Could not gracefully close the RabbitMQ connection."
+                );
             }
             finally
             {
-                // Dispose even when the connection is closed,
-                // recovering or graceful close has failed.
+                // Dispose even when connection close fails.
                 await connection.DisposeAsync();
             }
         }
@@ -115,7 +127,7 @@ public sealed class RabbitMqConnectionManager(
             _semaphore.Release();
         }
 
-        // Do not dispose the semaphore while other callers may
-        // still be waiting to acquire it.
+        // Do not dispose the semaphore while other callers
+        // may still be waiting to acquire it.
     }
 }

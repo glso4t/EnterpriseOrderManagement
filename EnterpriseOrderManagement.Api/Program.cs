@@ -11,6 +11,7 @@ using EnterpriseOrderManagement.Api.Models;
 using EnterpriseOrderManagement.Api.Events.Domain;
 using EnterpriseOrderManagement.Api.Events.Integration;
 using EnterpriseOrderManagement.Api.BackgroundServices;
+using EnterpriseOrderManagement.Api.Health;
 
 using System.Threading.RateLimiting;
 using System.IdentityModel.Tokens.Jwt;
@@ -399,6 +400,9 @@ builder.Services.AddHostedService<
     OutboxPublisherBackgroundService
 >();
 
+// Health check registrations.
+builder.Services.AddEomHealthChecks();
+
 var app = builder.Build();
 // Fail early if the database connection
 // string is missing
@@ -421,8 +425,33 @@ if (!app.Environment.IsDevelopment())
     app.UseHsts();
 }
 
-app.UseHttpsRedirection();
-
+// Business API requests retain HTTPS redirection.
+// Infrastructure probes can use internal HTTP.
+// Only the exact health endpoint paths are excluded.
+app.UseWhen(
+    context =>
+        !string.Equals(
+            context.Request.Path.Value,
+            "/health/live",
+            StringComparison.OrdinalIgnoreCase
+        )
+        &&
+        !string.Equals(
+            context.Request.Path.Value,
+            "/health/ready",
+            StringComparison.OrdinalIgnoreCase
+        )
+        &&
+        !string.Equals(
+            context.Request.Path.Value,
+            "/health/dependencies",
+            StringComparison.OrdinalIgnoreCase
+        ),
+    branch =>
+    {
+        branch.UseHttpsRedirection();
+    }
+);
 
 // Routing
 app.UseRouting();
@@ -446,6 +475,8 @@ app.UseAuthorization();
 // Map Controllers
 app.MapControllers();
 
+// Infrastructure health endpoints
+app.MapEomHealthChecks();
 
 // OpenAPI
 if (app.Environment.IsDevelopment())
