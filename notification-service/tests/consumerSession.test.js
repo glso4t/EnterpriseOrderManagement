@@ -19,6 +19,10 @@ import {
     createDelivery
 } from "./helpers/inboxFixtures.js";
 
+import {
+    NotificationHealthState
+} from "../dist/health/notificationHealthState.js";
+
 
 function createFakeBroker() {
 
@@ -349,3 +353,135 @@ test(
         );
     }
 );
+
+
+test("connection loss updates readiness before active delivery finishes", async () => {
+
+    // Arrange
+    const broker =
+        createFakeBroker();
+
+    const controller =
+        new AbortController();
+
+    const health =
+        new NotificationHealthState();
+
+    const ready = deferred();
+
+    const started = deferred();
+
+    const finish = deferred();
+
+    let processingCompleted = false;
+
+
+    const session = runConsumerSession(
+
+        broker.options,
+
+        async () => {
+
+            // Simulate an active delivery.
+            started.resolve();
+
+            // Processing remains active until
+            // the test explicitly releases it.
+            await finish.promise;
+
+            processingCompleted = true;
+        },
+
+        controller.signal,
+
+        // onReady callback
+        () => {
+
+            health.markReady();
+
+            ready.resolve();
+        },
+
+        // onNotReady callback
+        () => {
+
+            health.markRecovering();
+        }
+    );
+
+
+    // Register the expected failure immediately.
+    const failure = assert.rejects(
+
+        session,
+
+        RecoverableSessionError
+    );
+
+
+    try {
+
+        await ready.promise;
+
+        assert.equal(
+            health.isReady,
+            true
+        );
+
+
+        // Start processing an integration event.
+        broker.deliver(
+            createDelivery(createEvent())
+        );
+
+        await started.promise;
+
+
+        // Act:
+        // Simulate an unexpected RabbitMQ connection loss.
+        broker.connection.emit("close");
+
+
+        // Allow the lifecycle Promise callback to execute.
+        await Promise.resolve();
+
+
+        // Assert:
+        // Readiness must become false immediately,
+        // even though delivery processing has not finished.
+        assert.equal(
+            health.currentState,
+            "recovering"
+        );
+
+        assert.equal(
+            health.isReady,
+            false
+        );
+
+        assert.equal(
+            processingCompleted,
+            false
+        );
+
+
+    } finally {
+
+        // Always release the active task,
+        // even when an assertion fails.
+        finish.resolve();
+
+        await failure;
+    }
+
+
+    assert.equal(
+        processingCompleted,
+        true
+    );
+
+    assert.equal(
+        health.isReady,
+        false
+    );
+});
