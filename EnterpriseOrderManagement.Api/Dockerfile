@@ -66,7 +66,7 @@ USER $APP_UID
 # Check application liveness every 10 seconds.
 # Require HTTP 200 exactly.
 HEALTHCHECK --interval=10s --timeout=5s --start-period=20s --retries=3 \
-    CMD test "$(curl --noproxy '*' --silent --show-error --max-time 3 --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8080/health/live)" = "200"
+    CMD code="$(curl --noproxy '*' --silent --show-error --max-time 3 --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8080/health/live)" && test "$code" = "200"
 
-# Use exec form so the .NET application receives signals directly.
+    # Use exec form so the .NET application receives signals directly.
 ENTRYPOINT ["dotnet", "EnterpriseOrderManagement.Api.dll"]
