@@ -1,0 +1,22 @@
+# Runtime environment files
+.env
+.env.*
+*.env
+*.env.*
+
+# Keep safe configuration templates in Git
+!.env.example
+!*.env.example
+
+# Local application settings
+appsettings.Local.json
+appsettings.*.local.json
+
+# Local secrets
+secrets.json
+
+# Certificates and private keys
+*.pfx
+*.p12
+*.pem
+*.key

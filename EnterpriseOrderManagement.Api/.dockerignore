@@ -1,0 +1,60 @@
+# Version control
+.git
+.gitignore
+
+# Visual Studio and IDE files
+.vs
+.vscode
+.idea
+**/*.user
+**/*.suo
+
+# .NET build artifacts
+**/bin
+**/obj
+**/publish
+**/artifacts
+**/TestResults
+**/*.pdb
+**/*.binlog
+
+# Other generated artifacts
+**/node_modules
+**/dist
+**/*.log
+**/*.tmp
+**/*.zip
+
+# Environment files
+**/.env
+**/.env.*
+**/*.env
+**/*.env.*
+**/secrets.json
+
+# Environment-specific configuration
+appsettings.*.json
+
+# Local launch and publish configuration
+Properties/launchSettings.json
+Properties/PublishProfiles
+
+# Certificates and private keys
+**/*.pfx
+**/*.p12
+**/*.pem
+**/*.key
+
+# Local databases and database backups
+**/*.db
+**/*.sqlite
+**/*.sqlite3
+**/*.db-wal
+**/*.db-shm
+**/*.mdf
+**/*.ldf
+**/*.bak
+
+# Docker build configuration
+Dockerfile
+.dockerignore
