@@ -1,0 +1,59 @@
+# Version control
+.git
+.gitignore
+
+# Local dependencies
+node_modules/
+**/node_modules/
+
+# Local compiled output
+dist/
+**/dist/
+
+# Tests and coverage
+tests/
+coverage/
+TestResults/
+
+# Local SQLite data
+data/
+**/*.db
+**/*.db-wal
+**/*.db-shm
+**/*.sqlite
+**/*.sqlite3
+**/*.sqlite-wal
+**/*.sqlite-shm
+**/*.sqlite3-wal
+**/*.sqlite3-shm
+
+# Environment configuration and secrets
+**/.env
+**/.env.*
+**/*.env
+**/*.env.*
+**/.npmrc
+**/secrets.json
+
+# Certificates and private keys
+**/*.pem
+**/*.key
+**/*.pfx
+**/*.p12
+
+# Logs and temporary files
+**/*.log
+**/*.tmp
+**/*.zip
+
+# IDE files
+.vscode/
+.idea/
+.vs/
+
+# Documentation
+README.md
+
+# Docker build configuration
+Dockerfile
+.dockerignore

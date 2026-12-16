@@ -3,12 +3,38 @@ node_modules/
 
 # Compiled output
 dist/
+
+# Persistent local data
 /data/
 
 # Environment variables and secrets
 .env
 .env.*
+*.env
+*.env.*
+secrets.json
+.npmrc
+
+# Keep safe configuration templates in Git
 !.env.example
+!*.env.example
+
+# Certificates and private keys
+*.pem
+*.key
+*.pfx
+*.p12
+
+# SQLite databases
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-wal
+*.sqlite3-shm
 
 # Logs
 *.log
