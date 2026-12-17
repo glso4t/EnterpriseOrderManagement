@@ -1,0 +1,151 @@
+name: eom-infra
+
+services:
+
+  # ================================================
+  # SQL SERVER
+  # ================================================
+
+  sqlserver:
+
+    image: mcr.microsoft.com/mssql/server:2022-CU27-GDR2-ubuntu-22.04
+
+    restart: unless-stopped
+
+    environment:
+      ACCEPT_EULA: "${EOM_ACCEPT_SQL_EULA:?Review and accept the SQL Server EULA}"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: "${EOM_SQL_SA_PASSWORD:?SQL Server password is required}"
+
+    volumes:
+      - sql-data:/var/opt/mssql
+
+    networks:
+      - database
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          SQLCMDPASSWORD="$$MSSQL_SA_PASSWORD"
+          /opt/mssql-tools18/bin/sqlcmd
+          -S tcp:127.0.0.1,1433
+          -U sa
+          -C
+          -b
+          -l 5
+          -t 5
+          -Q "SET NOCOUNT ON; SELECT 1;"
+      interval: 10s
+      timeout: 15s
+      start_period: 60s
+      retries: 12
+
+    stop_grace_period: 60s
+
+
+  # ================================================
+  # RABBITMQ
+  # ================================================
+
+  rabbitmq:
+
+    image: rabbitmq:4.4.1-management
+
+    hostname: rabbitmq
+
+    restart: unless-stopped
+
+    environment:
+      RABBITMQ_NODENAME: rabbit@rabbitmq
+      RABBITMQ_DEFAULT_USER: eom_dev
+      RABBITMQ_DEFAULT_PASS: "${EOM_RABBITMQ_PASSWORD:?RabbitMQ password is required}"
+      RABBITMQ_DEFAULT_VHOST: "/"
+
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+
+    networks:
+      - messaging
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          rabbitmq-diagnostics -q check_running
+          &&
+          rabbitmq-diagnostics -q check_local_alarms
+          &&
+          rabbitmq-diagnostics -q check_port_connectivity
+      interval: 15s
+      timeout: 25s
+      start_period: 40s
+      retries: 12
+
+    stop_grace_period: 60s
+
+
+  # ================================================
+  # MAILPIT
+  # ================================================
+
+  mailpit:
+
+    image: axllent/mailpit:v1.34.1
+
+    restart: unless-stopped
+
+    environment:
+      MP_DATABASE: /data/mailpit.db
+      MP_MAX_MESSAGES: "500"
+      MP_DISABLE_VERSION_CHECK: "true"
+
+    volumes:
+      - mailpit-data:/data
+
+    networks:
+      - mail
+
+    healthcheck:
+      test:
+        - CMD
+        - /mailpit
+        - readyz
+      interval: 10s
+      timeout: 5s
+      start_period: 10s
+      retries: 6
+
+    stop_grace_period: 15s
+
+
+# ================================================
+# PERSISTENT STORAGE
+# ================================================
+
+volumes:
+
+  sql-data:
+
+  rabbitmq-data:
+
+  mailpit-data:
+
+
+# ================================================
+# NETWORK ISOLATION
+# ================================================
+
+networks:
+
+  database:
+    driver: bridge
+    internal: true
+
+  messaging:
+    driver: bridge
+    internal: true
+
+  mail:
+    driver: bridge
+    internal: true

@@ -1,0 +1,29 @@
+services:
+
+  sqlserver:
+    ports:
+      - "127.0.0.1:${EOM_SQL_HOST_PORT:-14333}:1433"
+
+  rabbitmq:
+    ports:
+      - "127.0.0.1:${EOM_AMQP_HOST_PORT:-5674}:5672"
+      - "127.0.0.1:${EOM_RABBITMQ_UI_PORT:-15674}:15672"
+
+  mailpit:
+    ports:
+      - "127.0.0.1:${EOM_SMTP_HOST_PORT:-1026}:1025"
+      - "127.0.0.1:${EOM_MAILPIT_UI_PORT:-8026}:8025"
+
+
+# Enable host connectivity only for the local demo.
+
+networks:
+
+  database:
+    internal: false
+
+  messaging:
+    internal: false
+
+  mail:
+    internal: false
