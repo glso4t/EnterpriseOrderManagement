@@ -1,0 +1,15 @@
+# Local development TLS material
+/tls/
+
+# Local deployment configuration
+.env
+.env.*
+*.env
+*.env.*
+
+# Keep safe environment templates
+!.env.example
+!*.env.example
+
+# Local diagnostic output
+*.log

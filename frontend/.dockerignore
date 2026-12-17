@@ -1,0 +1,41 @@
+# Version control
+.git
+.gitignore
+
+# Local dependencies and build artifacts
+node_modules
+dist
+dist-ssr
+coverage
+**/*.tsbuildinfo
+
+# Development tools
+.vscode
+.idea
+
+# Tests
+tests
+test-results
+playwright-report
+
+# Local environment configuration
+.env
+.env.*
+*.env
+*.env.*
+
+# Certificates and private keys
+**/*.pem
+**/*.key
+**/*.pfx
+**/*.p12
+**/*.crt
+
+# Logs and temporary files
+**/*.log
+**/*.tmp
+**/*.zip
+
+# Docker build metadata
+Dockerfile
+.dockerignore

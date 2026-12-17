@@ -403,7 +403,21 @@ builder.Services.AddHostedService<
 // Health check registrations.
 builder.Services.AddEomHealthChecks();
 
+// Optional trusted reverse proxy configuration.
+var reverseProxyEnabled =
+    builder.Services.AddEomReverseProxy(
+        builder.Configuration
+    );
+
 var app = builder.Build();
+
+// Process trusted proxy information before HTTPS,
+// rate limiting, authentication and other middleware.
+if (reverseProxyEnabled)
+{
+    app.UseForwardedHeaders();
+}
+
 // Fail early if the database connection
 // string is missing
 // This validates configuration only.
