@@ -982,7 +982,7 @@ async function publishTestMessage(
 ) {
 
     const result = await request(
-        "PUT",
+        "POST",
 
         `${exchangePath(exchange)}/publish`,
 
