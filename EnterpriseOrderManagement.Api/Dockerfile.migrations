@@ -1,0 +1,55 @@
+# syntax=docker/dockerfile:1
+
+# ================================================
+# STAGE 1 - BUILD MIGRATION BUNDLE
+# ================================================
+
+FROM mcr.microsoft.com/dotnet/sdk:10.0-noble AS build
+
+ARG EF_TOOL_VERSION=10.0.12
+
+WORKDIR /src
+
+COPY EnterpriseOrderManagement.Api.csproj ./
+
+RUN dotnet restore
+
+# Install EF Core tooling only in the build stage.
+RUN dotnet tool install dotnet-ef \
+    --tool-path /tools \
+    --version "$EF_TOOL_VERSION"
+
+COPY . .
+
+# Use a design-time placeholder connection.
+# No real database connection is required to build
+# the migration bundle.
+RUN EOM_MIGRATION_BUNDLE=1 \
+    ConnectionStrings__DefaultConnection="Server=localhost;Database=EnterpriseOrderManagementDb;Integrated Security=True;TrustServerCertificate=True" \
+    /tools/dotnet-ef migrations bundle \
+        --project EnterpriseOrderManagement.Api.csproj \
+        --startup-project EnterpriseOrderManagement.Api.csproj \
+        --context EnterpriseOrderManagementDbContext \
+        --configuration Release \
+        --target-runtime linux-x64 \
+        --output /artifacts/efbundle
+
+
+# ================================================
+# STAGE 2 - MIGRATION RUNTIME
+# ================================================
+
+FROM mcr.microsoft.com/dotnet/aspnet:10.0-noble AS runtime
+
+WORKDIR /app
+
+ENV DOTNET_ENVIRONMENT=Production \
+    EOM_MIGRATION_BUNDLE=1
+
+COPY --from=build \
+    /artifacts/efbundle \
+    /app/efbundle
+
+USER $APP_UID
+
+ENTRYPOINT ["/app/efbundle"]
