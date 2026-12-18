@@ -1,0 +1,45 @@
+services:
+
+  # ================================================
+  # RABBITMQ TOPOLOGY INITIALIZATION
+  # ================================================
+
+  rabbitmq-provision:
+
+    image: node:24-bookworm-slim
+
+    user: "1000:1000"
+
+    restart: "no"
+
+    working_dir: /provision
+
+    environment:
+
+      RABBITMQ_USERNAME: eom_dev
+
+      RABBITMQ_PASSWORD: "${EOM_RABBITMQ_PASSWORD:?RabbitMQ password is required}"
+
+    volumes:
+
+      - ./infrastructure/rabbitmq/provision.mjs:/provision/provision.mjs:ro
+
+    networks:
+
+      - messaging
+
+    depends_on:
+
+      rabbitmq:
+
+        condition: service_healthy
+
+    entrypoint:
+
+      - node
+
+      - /provision/provision.mjs
+
+    command:
+
+      - provision

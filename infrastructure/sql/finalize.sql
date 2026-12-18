@@ -1,10 +1,10 @@
 USE [EnterpriseOrderManagementDb];
 GO
 
+SET QUOTED_IDENTIFIER ON;
 SET XACT_ABORT ON;
 
 BEGIN TRANSACTION;
-
 
 -- ================================================
 -- BUSINESS TABLES

@@ -1,0 +1,84 @@
+services:
+
+  db-bootstrap:
+
+    image: mcr.microsoft.com/mssql/server:2022-CU27-GDR2-ubuntu-22.04
+
+    restart: "no"
+
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+
+    entrypoint:
+      - /bin/sh
+      - /provision/database.sh
+
+    command:
+      - bootstrap
+
+    environment:
+      EOM_SQL_SA_PASSWORD: "${EOM_SQL_SA_PASSWORD:?Required}"
+      EOM_SQL_MIGRATION_PASSWORD: "${EOM_SQL_MIGRATION_PASSWORD:?Required}"
+      EOM_SQL_APP_PASSWORD: "${EOM_SQL_APP_PASSWORD:?Required}"
+
+    volumes:
+      - ./infrastructure/sql:/provision:ro
+
+    networks:
+      - database
+
+
+  db-migrate:
+
+    build:
+      context: ./EnterpriseOrderManagement.Api
+      dockerfile: Dockerfile.migrations
+
+    restart: "no"
+
+    depends_on:
+      db-bootstrap:
+        condition: service_completed_successfully
+
+    environment:
+      EOM_SQL_MIGRATION_PASSWORD: "${EOM_SQL_MIGRATION_PASSWORD:?Required}"
+
+      ConnectionStrings__DefaultConnection: >-
+        Server=tcp:sqlserver,1433;
+        Database=EnterpriseOrderManagementDb;
+        User Id=eom_migrator;
+        Password=${EOM_SQL_MIGRATION_PASSWORD:?Required};
+        Encrypt=True;
+        TrustServerCertificate=True;
+
+    networks:
+      - database
+
+
+  db-finalize:
+
+    image: mcr.microsoft.com/mssql/server:2022-CU27-GDR2-ubuntu-22.04
+
+    restart: "no"
+
+    depends_on:
+      db-migrate:
+        condition: service_completed_successfully
+
+    entrypoint:
+      - /bin/sh
+      - /provision/database.sh
+
+    command:
+      - finalize
+
+    environment:
+      EOM_SQL_MIGRATION_PASSWORD: "${EOM_SQL_MIGRATION_PASSWORD:?Required}"
+      EOM_SQL_APP_PASSWORD: "${EOM_SQL_APP_PASSWORD:?Required}"
+
+    volumes:
+      - ./infrastructure/sql:/provision:ro
+
+    networks:
+      - database
