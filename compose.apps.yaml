@@ -1,0 +1,338 @@
+# ==================================================
+# Shared API build configuration
+# ==================================================
+
+x-api-build: &api-build
+
+  context: ./EnterpriseOrderManagement.Api
+
+  dockerfile: Dockerfile
+
+
+# ==================================================
+# Shared API environment
+# ==================================================
+
+x-api-environment: &api-environment
+
+  ASPNETCORE_ENVIRONMENT: Production
+
+  EOM_COMPOSE: "1"
+
+  ASPNETCORE_HTTP_PORTS: "8080"
+
+  AllowedHosts: "localhost;127.0.0.1;api"
+
+  ConnectionStrings__DefaultConnection: >-
+    Server=sqlserver,1433;
+    Database=EnterpriseOrderManagementDb;
+    User ID=eom_app;
+    Password=${EOM_SQL_APP_PASSWORD:?Missing SQL application password};
+    Encrypt=True;
+    TrustServerCertificate=True;
+
+  Jwt__Issuer: ${EOM_JWT_ISSUER:-EnterpriseOrderManagement.Api}
+
+  Jwt__Audience: ${EOM_JWT_AUDIENCE:-EnterpriseOrderManagement.Frontend}
+
+  Jwt__SecretKey: ${EOM_JWT_SECRET:?Missing JWT secret}
+
+  RabbitMQ__HostName: rabbitmq
+
+  RabbitMQ__Port: "5672"
+
+  RabbitMQ__VirtualHost: "/"
+
+  RabbitMQ__UserName: eom_dev
+
+  RabbitMQ__Password: ${EOM_RABBITMQ_PASSWORD:?Missing RabbitMQ password}
+
+  Cors__AllowedOrigins__0: ${EOM_PUBLIC_ORIGIN:-https://localhost:8443}
+
+  ReverseProxy__KnownProxy: ${EOM_PROXY_IP:-172.30.231.10}
+
+  IdentitySeeding__Enabled: "false"
+
+
+# ==================================================
+# SERVICES
+# ==================================================
+
+services:
+
+
+  # ================================================
+  # HTTPS certificate initialization
+  # ================================================
+
+  frontend-cert:
+
+    image: node:24-bookworm
+
+    restart: "no"
+
+    network_mode: none
+
+    volumes:
+
+      - frontend_tls:/tls
+
+    entrypoint:
+
+      - /bin/sh
+
+      - -ec
+
+    command:
+
+      - |
+        umask 077
+
+        if ! openssl x509 \
+            -in /tls/localhost.pem \
+            -checkend 86400 \
+            -noout 2>/dev/null \
+            || ! test -s /tls/localhost.key
+        then
+
+          echo "Creating local HTTPS certificate"
+
+          openssl req \
+            -x509 \
+            -newkey rsa:2048 \
+            -nodes \
+            -days 90 \
+            -subj "/CN=localhost" \
+            -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" \
+            -keyout /tls/localhost.key \
+            -out /tls/localhost.pem
+
+        else
+
+          echo "Local certificate already exists"
+
+        fi
+
+        chown 101:101 /tls/localhost.key
+
+        chmod 400 /tls/localhost.key
+
+        chmod 444 /tls/localhost.pem
+
+        echo "HTTPS certificate ready"
+
+
+  # ================================================
+  # Identity initialization
+  # ================================================
+
+  identity-seed:
+
+    build: *api-build
+
+    restart: "no"
+
+    networks:
+
+      - database
+
+    environment:
+
+      <<: *api-environment
+
+      EOM_SEED: "1"
+
+      IdentitySeeding__Enabled: "true"
+
+      BootstrapAdmin__Email: ${EOM_ADMIN_EMAIL:-admin@example.test}
+
+      BootstrapAdmin__Password: ${EOM_ADMIN_PASSWORD:?Missing administrator password}
+
+    depends_on:
+
+      db-finalize:
+
+        condition: service_completed_successfully
+
+    healthcheck:
+
+      disable: true
+
+
+  # ================================================
+  # ASP.NET CORE API
+  # ================================================
+
+  api:
+
+    build: *api-build
+
+    restart: unless-stopped
+
+    stop_grace_period: 45s
+
+    environment:
+
+      <<: *api-environment
+
+    networks:
+
+      - database
+
+      - messaging
+
+      - proxy
+
+    depends_on:
+
+      identity-seed:
+
+        condition: service_completed_successfully
+
+      rabbitmq-provision:
+
+        condition: service_completed_successfully
+
+
+  # ================================================
+  # NODE.JS NOTIFICATION SERVICE
+  # ================================================
+
+  notification:
+
+    build:
+
+      context: ./notification-service
+
+      dockerfile: Dockerfile
+
+    restart: unless-stopped
+
+    stop_grace_period: 45s
+
+    environment:
+
+      NODE_ENV: production
+
+      RABBITMQ_HOST: rabbitmq
+
+      RABBITMQ_PORT: "5672"
+
+      RABBITMQ_USERNAME: eom_dev
+
+      RABBITMQ_PASSWORD: ${EOM_RABBITMQ_PASSWORD:?Missing RabbitMQ password}
+
+      RABBITMQ_VHOST: "/"
+
+      RABBITMQ_QUEUE: ${EOM_RABBITMQ_QUEUE:-notification-service}
+
+      RABBITMQ_PREFETCH: ${EOM_RABBITMQ_PREFETCH:-1}
+
+      SMTP_HOST: ${EOM_SMTP_HOST:-mailpit}
+
+      SMTP_PORT: ${EOM_SMTP_PORT:-1025}
+
+      EMAIL_FROM: ${EOM_EMAIL_FROM:-orders@example.test}
+
+      INBOX_DB_PATH: ${EOM_INBOX_DB_PATH:-/data/inbox.db}
+
+      INBOX_LEASE_SECONDS: ${EOM_INBOX_LEASE_SECONDS:-60}
+
+      SHUTDOWN_TIMEOUT_SECONDS: ${EOM_SHUTDOWN_TIMEOUT_SECONDS:-30}
+
+      HEALTH_PORT: "3001"
+
+    volumes:
+
+      - notification_inbox:/data
+
+    networks:
+
+      - messaging
+
+      - mail
+
+    depends_on:
+
+      rabbitmq-provision:
+
+        condition: service_completed_successfully
+
+      mailpit:
+
+        condition: service_healthy
+
+
+  # ================================================
+  # REACT FRONTEND AND NGINX
+  # ================================================
+
+  frontend:
+
+    build:
+
+      context: ./frontend
+
+      dockerfile: Dockerfile
+
+    restart: unless-stopped
+
+    networks:
+
+      edge: {}
+
+      proxy:
+
+        ipv4_address: ${EOM_PROXY_IP:-172.30.231.10}
+
+    ports:
+
+      - "127.0.0.1:${EOM_FRONTEND_HTTPS_PORT:-8443}:8443"
+
+    volumes:
+
+      - frontend_tls:/run/eom-tls:ro
+
+    depends_on:
+
+      api:
+
+        condition: service_healthy
+
+      frontend-cert:
+
+        condition: service_completed_successfully
+
+
+# ==================================================
+# APPLICATION NETWORKS
+# ==================================================
+
+networks:
+
+  edge:
+
+    driver: bridge
+
+  proxy:
+
+    driver: bridge
+
+    internal: true
+
+    ipam:
+
+      config:
+
+        - subnet: ${EOM_PROXY_SUBNET:-172.30.231.0/24}
+
+
+# ==================================================
+# PERSISTENT APPLICATION VOLUMES
+# ==================================================
+
+volumes:
+
+  notification_inbox:
+
+  frontend_tls:

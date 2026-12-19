@@ -1,15 +1,37 @@
-# Local development TLS material
-/tls/
-
-# Local deployment configuration
+# Local environment files
 .env
 .env.*
-*.env
-*.env.*
-
-# Keep safe environment templates
 !.env.example
-!*.env.example
 
-# Local diagnostic output
+compose.env
+!compose.env.example
+
+# Local secrets
+secrets/
+*.secret
+*.password
+
+# TLS certificates and private keys
+certs/
+*.key
+*.crt
+*.pem
+*.pfx
+*.p12
+
+# Local database files
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# Local execution results
+artifacts/
+test-results/
+logs/
 *.log
+
+# Temporary files
+*.tmp
+*.bak
