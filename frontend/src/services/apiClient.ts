@@ -80,6 +80,7 @@ export async function apiRequest<T>(
 }
 
 
+
 // Extracts a meaningful error message from
 // an API response.
 async function getApiErrorMessage(
@@ -92,45 +93,70 @@ async function getApiErrorMessage(
         return "403 Forbidden: Admin role is required for this operation.";
     }
     try {
-        // Attempt to parse the response body as JSON.
         const body: unknown =
             await response.json();
-
         if (
             typeof body === "object" &&
             body !== null
         ) {
             const errorBody =
                 body as Record<string, unknown>;
-            if (
-                typeof errorBody.errors === "object" &&
-                errorBody.errors !== null
-            ) {
-                const validationMessages =
-                    Object.values(
-                        errorBody.errors as
-                            Record<string, unknown>
-                    ).flatMap((value) =>
-                        Array.isArray(value)
-                            ? value.filter(
-                                (message):
-                                    message is string =>
-                                        typeof message ===
-                                        "string"
-                            )
-                            : []
-                    );
-                if (validationMessages.length > 0) {
-                    return validationMessages.join(" ");
-                }
+            const errors =
+                errorBody.errors;
+            let validationMessages: string[] = [];
+            // ASP.NET Core Identity validation errors.
+            // Example:
+            // { errors: ["Password requires a digit."] }
+            if (Array.isArray(errors)) {
+                validationMessages = errors.filter(
+                    (message): message is string =>
+                        typeof message === "string" &&
+                        message.trim().length > 0
+                );
             }
+            // ASP.NET Core ModelState validation errors.
+            // Example:
+            // { errors: { Email: ["Invalid email."] } }
+            else if (
+                typeof errors === "object" &&
+                errors !== null
+            ) {
+                validationMessages = Object.values(
+                    errors as Record<string, unknown>
+                ).flatMap((value) =>
+                    Array.isArray(value)
+                        ? value.filter(
+                            (message): message is string =>
+                                typeof message === "string" &&
+                                message.trim().length > 0
+                        )
+                        : []
+                );
+            }
+            // Return all available validation messages.
+            if (validationMessages.length > 0) {
+                return validationMessages.join(" ");
+            }
+            // RFC ProblemDetails response.
             if (
-                typeof errorBody.detail === "string"
+                typeof errorBody.detail === "string" &&
+                errorBody.detail.trim().length > 0
             ) {
                 return errorBody.detail;
             }
+            // Application-specific client error message.
+            // Example: Duplicate email during registration.
             if (
-                typeof errorBody.title === "string"
+                response.status < 500 &&
+                typeof errorBody.message === "string" &&
+                errorBody.message.trim().length > 0
+            ) {
+                return errorBody.message;
+            }
+            // General ProblemDetails title.
+            if (
+                typeof errorBody.title === "string" &&
+                errorBody.title.trim().length > 0
             ) {
                 return errorBody.title;
             }
