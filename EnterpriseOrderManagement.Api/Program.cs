@@ -29,6 +29,9 @@ const string FrontendCorsPolicy = "FrontendPolicy";
 
 var builder = WebApplication.CreateBuilder(args);
 
+var isComposeDeployment =
+    builder.Configuration.IsComposeDeployment();
+
 // Controllers
 builder.Services.AddControllers();
 
@@ -390,10 +393,14 @@ builder.Services.AddSingleton<
     RabbitMqIntegrationEventPublisher
 >();
 
-// RabbitMQ Topology
-builder.Services.AddHostedService<
-    RabbitMqTopologyHostedService
->();
+// Outside Docker Compose, the API manages
+// its RabbitMQ topology.
+if (!isComposeDeployment)
+{
+    builder.Services.AddHostedService<
+        RabbitMqTopologyHostedService
+    >();
+}
 
 // Outbox Background Worker
 builder.Services.AddHostedService<
@@ -410,6 +417,21 @@ var reverseProxyEnabled =
     );
 
 var app = builder.Build();
+
+//COMPOSE IDENTITY INITIALIZATION
+if (app.Configuration["EOM_SEED"] == "1")
+{
+    try
+    {
+        await app.RunComposeInitializationAsync();
+    }
+    finally
+    {
+        await app.DisposeAsync();
+    }
+
+    return;
+}
 
 // Process trusted proxy information before HTTPS,
 // rate limiting, authentication and other middleware.
@@ -463,7 +485,25 @@ app.UseWhen(
         ),
     branch =>
     {
-        branch.UseHttpsRedirection();
+        if (isComposeDeployment)
+        {
+            branch.Use(async (context, next) =>
+            {
+                if (!context.Request.IsHttps)
+                {
+                    context.Response.StatusCode =
+                        StatusCodes.Status400BadRequest;
+
+                    return;
+                }
+
+                await next();
+            });
+        }
+        else
+        {
+            branch.UseHttpsRedirection();
+        }
     }
 );
 
